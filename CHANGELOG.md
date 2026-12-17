@@ -3,18 +3,7 @@
 All notable changes to OSKit are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
-
-### Changed
-- Updated dependencies: `toml` 1.2, `base64` 0.23, `sha2` 0.11.
-
-### Added
-- Dependabot now checks daily and groups minor and patch updates; they merge automatically once the build passes. Major updates wait for review.
-- The build workflow also runs every Monday, so new Linux kernels and Rust releases are tested without a push.
-
 ## [0.0.1] - 2026-12-17
-
-First release.
 
 ### Added
 - Seven-step wizard for non-developers: start, basics, boot screen designer, system and kernel settings, virtual-machine testing, USB export, share recipes.
@@ -29,9 +18,12 @@ First release.
 - Support for Windows, macOS (Apple Silicon and Intel) and Linux (x64 and ARM64).
 - GitHub workflow that builds and tests everything, packages downloads for all five targets, and publishes a release when a `v*` tag is pushed.
 - Security policy with private vulnerability reporting, contributing guide, code of conduct, support guide, issue forms, pull request template, Dependabot and CODEOWNERS.
+- Dependabot now checks daily and groups minor and patch updates; they merge automatically once the build passes. Major updates wait for review.
+- The build workflow also runs every Monday, so new Linux kernels and Rust releases are tested without a push.
 
 ### Changed
 - Renamed the project from OSForge to OSKit (recipe files are now `.oskit`).
+- Updated dependencies: `toml` 1.2, `base64` 0.23, `sha2` 0.11.
 
 ### Known limitations
 - USB drive listing and writing are untested on Windows and macOS.
@@ -40,5 +32,4 @@ First release.
 - Apple Silicon Macs cannot boot custom USB systems.
 - The cross-platform build workflow has not yet run on GitHub.
 
-[Unreleased]: https://github.com/XHiddenProjects/OSKit/compare/v0.0.1...HEAD
 [0.0.1]: https://github.com/XHiddenProjects/OSKit/releases/tag/v0.0.1
