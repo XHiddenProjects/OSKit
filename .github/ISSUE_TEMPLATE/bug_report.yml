@@ -1,0 +1,28 @@
+name: Bug report
+description: Something does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: "What happened?", description: "What did you expect instead?" }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: "Steps to reproduce", description: "Which template, which settings, which page?" }
+  - type: dropdown
+    id: os
+    attributes:
+      label: Your computer
+      options: [Windows, macOS (Apple Silicon), macOS (Intel), Linux (x64), Linux (ARM64)]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: OSKit version }
+  - type: dropdown
+    id: target
+    attributes:
+      label: System you were building
+      options: [Linux-based, Own kernel, Own kernel (standalone), Existing ISO, Not sure]
+  - type: textarea
+    id: log
+    attributes: { label: Log, description: 'Use "Copy log" on the Test page and paste it here.', render: text }

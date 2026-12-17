@@ -39,3 +39,6 @@ cargo run --release -p oskit-core --example boottest x86_64 linux   # automatic 
 * Secure Boot must be off on the target computer. Apple Silicon Macs cannot boot custom USB systems.
 * Windows and macOS USB listing/writing is written but untested; Linux is tested.
 * Linux systems here are BusyBox-based (shell, networking, editor). They are not a full desktop distribution.
+
+## Community
+[Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md) · [Support](SUPPORT.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
