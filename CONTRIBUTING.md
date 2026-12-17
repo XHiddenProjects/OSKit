@@ -48,6 +48,10 @@ cargo build --release --example boottest -p oskit-core
 * Treat recipes as untrusted input.
 * Keep pull requests focused; describe what you tested and on which system.
 
+## Dependencies
+
+Dependabot opens update pull requests daily. Minor and patch updates merge by themselves when the build passes; major updates need a human review (check the changelog of the crate, run the boot tests).
+
 ## Commit and review
 
 Small commits with clear messages are easiest to review. A maintainer will review your pull request; please be patient and kind

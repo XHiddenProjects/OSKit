@@ -6,6 +6,9 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  schedule:
+    # Weekly, so new Linux kernels, Rust releases and action updates are tested even when nobody pushes.
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
@@ -21,6 +24,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 zstd busybox-static
+          rustup update stable
           rustup component add rust-src
       - name: Build boot program (Intel/AMD and ARM64)
         env:
@@ -64,7 +68,9 @@ jobs:
         with:
           name: payload
       - name: Rust target
-        run: rustup target add ${{ matrix.target }}
+        run: |
+          rustup update stable
+          rustup target add ${{ matrix.target }}
       - name: Test
         if: matrix.name != 'macos-intel'
         run: cargo test -p oskit-core --target ${{ matrix.target }}
@@ -88,7 +94,7 @@ jobs:
             <key>CFBundleExecutable</key><string>oskit</string>
             <key>CFBundleIdentifier</key><string>dev.oskit.app</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleShortVersionString</key><string>0.0.1</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
@@ -106,7 +112,7 @@ jobs:
           name: OSKit-${{ matrix.name }}
           path: dist/*
 
-  # Pushing a tag such as v0.1.0 publishes all downloads on the GitHub Releases page.
+  # Pushing a tag such as v0.0.1 publishes all downloads on the GitHub Releases page.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: app
