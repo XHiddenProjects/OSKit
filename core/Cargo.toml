@@ -14,4 +14,4 @@ fatfs = "0.3.6"
 crc32fast = "1"
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-sha2 = "0.10"
+sha2 = "0.11"
