@@ -1,0 +1,37 @@
+//! OSKit: build your own operating system, test it in a virtual machine, put it on a USB stick.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod ui;
+
+use oskit_core::{image_builder, usb, Recipe};
+use std::path::PathBuf;
+
+fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Command-line helpers: used by the app itself (to write USB sticks with administrator
+    // rights) and handy for automation.
+    match args.first().map(String::as_str) {
+        Some("write-usb") if args.len() == 3 => {
+            let r = usb::write_image(&PathBuf::from(&args[1]), &PathBuf::from(&args[2]), &|_, _| {});
+            if let Err(e) = r {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Some("build") if args.len() == 3 => {
+            let r = Recipe::import(&PathBuf::from(&args[1])).and_then(|r| image_builder::build(&r, &PathBuf::from(&args[2]), &|s| println!("{s}")));
+            if let Err(e) = r {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 720.0]).with_min_inner_size([800.0, 560.0]),
+        ..Default::default()
+    };
+    eframe::run_native("OSKit", options, Box::new(|cc| Ok(Box::new(ui::App::new(cc)))))
+}

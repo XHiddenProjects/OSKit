@@ -1,0 +1,16 @@
+[package]
+name = "oskit-boot"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+uefi = { version = "0.42", features = ["alloc", "global_allocator", "panic_handler"] }
+noto-sans-mono-bitmap = "0.4"
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
