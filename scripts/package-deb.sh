@@ -28,7 +28,7 @@ Priority: optional
 Architecture: $arch
 Installed-Size: $size
 Maintainer: XHiddenProjects <noreply@users.noreply.github.com>
-Depends: libc6, policykit-1 | pkexec
+Depends: libc6, pkexec | policykit-1
 Recommends: qemu-system-x86, qemu-system-arm, qemu-utils, ovmf, qemu-efi-aarch64
 Homepage: https://github.com/XHiddenProjects/OSKit
 Description: Build your own operating system

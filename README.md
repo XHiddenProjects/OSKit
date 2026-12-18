@@ -31,13 +31,13 @@ You need [QEMU](https://qemu.org) for step 5 (`brew install qemu`, `winget insta
 * `boot/` – UEFI boot program + the OSKit kernel (`no_std` Rust, x86_64 and aarch64): boot screen, command line, own serial/PS2 drivers in standalone mode, Linux loader.
 * `core/` – recipes, disk-image builder (GPT + FAT32), initramfs writer, QEMU control, USB writer.
 * `app/` – the window (egui).
-* `base/` – Linux kernel, BusyBox and drivers per CPU type; made by `scripts/make-base-pack.sh`.
+* `base/` – Linux kernel, BusyBox and drivers per CPU type (from Ubuntu packages); made by `scripts/make-base-pack.sh`.
 
 ## Building
 ```
 rustup target add x86_64-unknown-uefi aarch64-unknown-uefi   # nightly + rust-src also works
 scripts/build-boot.sh
-scripts/make-all-base-packs.sh   # Debian/Ubuntu machine with sudo
+scripts/make-all-base-packs.sh   # Ubuntu (or Debian) machine with sudo
 cargo run -p oskit --release
 cargo run --release -p oskit-core --example boottest x86_64 linux   # automatic VM boot test
 ```

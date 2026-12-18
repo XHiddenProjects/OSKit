@@ -3,6 +3,17 @@
 All notable changes to OSKit are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.0.2] - 2026-12-17
+
+### Changed
+- Build servers now use `ubuntu-latest` (GitHub is moving it from Ubuntu 24.04 to 26.04 LTS) instead of a fixed version; the Linux ARM64 build uses `ubuntu-26.04-arm` because GitHub has no "latest" label for ARM64.
+- The bundled Linux parts (kernel, drivers, BusyBox) come from the build server's Ubuntu release. The package source for the base files follows that release automatically.
+- The `.deb` package depends on `pkexec` (the old `policykit-1` name still works as an alternative).
+
+### Security
+- Documented how the bundled Linux parts are kept current, and added them to the scope of the security policy (`SECURITY.md`).
+- Systems built with earlier versions keep their old Linux parts; rebuild them to receive newer Ubuntu fixes.
+
 ## [0.0.1] - 2026-12-17
 
 ### Added
@@ -32,4 +43,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Apple Silicon Macs cannot boot custom USB systems.
 - The cross-platform build workflow has not yet run on GitHub.
 
+[0.0.2]: https://github.com/XHiddenProjects/OSKit/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/XHiddenProjects/OSKit/releases/tag/v0.0.1

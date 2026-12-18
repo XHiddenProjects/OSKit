@@ -30,7 +30,15 @@ OSKit writes to disks and runs files that may come from other people, so these a
 | **Shared recipes** (`core/src/recipe.rs`) | A recipe that reads or writes files outside OSKit's folders, runs something on the host, or overrides settings it should not (a recipe's ISO path is deliberately ignored on import). |
 | **Image building** (`core/src/image_builder.rs`) | Text in a recipe (title, welcome message, ...) that can change boot settings, escape the image, or corrupt it. |
 | **Privilege handling** | Weaknesses in how OSKit asks for administrator rights (`pkexec`, `osascript`, PowerShell). |
+| **Bundled Linux parts** (`base/`) | The Linux kernel, drivers and BusyBox inside the systems OSKit builds come from **Ubuntu** packages (the release of the build server). A known flaw in one of them that affects OSKit systems, or an out-of-date copy in a release, is worth reporting. |
 | **Release downloads** | A published build that does not match the source in this repository. |
+
+## How the bundled Linux parts are kept current
+
+* Each release is built from the **latest Ubuntu** kernel, drivers and BusyBox available at build time. The build server uses GitHub's `ubuntu-latest`, so the Ubuntu release follows GitHub's own upgrades (currently moving from 24.04 to 26.04 LTS).
+* The build also runs every Monday and when a release is published, so a broken or changed package is noticed quickly.
+* Dependabot checks Rust dependencies and GitHub Actions daily; minor and patch updates merge once the build passes.
+* To get newer Linux parts, install the newest OSKit release. Systems you already built keep the parts they were made with: rebuild them to pick up fixes.
 
 ## Things that are by design
 
