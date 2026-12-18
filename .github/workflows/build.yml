@@ -121,7 +121,13 @@ jobs:
               wix build -arch x64 -d Version=$VERSION -d "SourceDir=$(cygpath -w "$PWD/$name")" \
                 -o "OSKit-$VERSION-${{ matrix.name }}.msi" ../packaging/windows/oskit.wxs
               # Setup program (.exe), built with Inno Setup.
-              find_iscc() { ls "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe" 2>/dev/null | head -1; }
+              # (This shell stops on any failing command, so the search must not "fail" when nothing is found.)
+              find_iscc() {
+                for f in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe"; do
+                  if [ -f "$f" ]; then echo "$f"; return 0; fi
+                done
+                return 0
+              }
               iscc=$(find_iscc)
               # The runner may already have it; choco exits with code 2 in that case.
               if [ -z "$iscc" ]; then choco install innosetup -y --no-progress || true; iscc=$(find_iscc); fi

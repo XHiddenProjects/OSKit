@@ -10,7 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Windows setup program (`OSKit-<version>-windows-x64-setup.exe`, built with Inno Setup) next to the `.msi` and the `.zip`. It adds a Start menu entry, an optional desktop shortcut and an uninstaller.
 
 ### Fixed
-- The Windows build no longer fails when Inno Setup is already installed on the runner (Chocolatey exits with an error in that case); it is only installed when missing.
+- The Windows build no longer fails when Inno Setup is already installed on the runner (Chocolatey exits with an error in that case); it is only installed when missing. Looking for the Inno Setup program also no longer stops the Windows build when one of the two usual folders does not exist.
 
 ### Changed
 - Releases now publish themselves. A push to the default branch creates the GitHub release for the version in `app/Cargo.toml` (and its tag) and attaches every download. The separate "release published", tag-push and "Run workflow" publishing paths are removed; to release, bump the version, update this file and push.
