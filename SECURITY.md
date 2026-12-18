@@ -18,7 +18,7 @@ We will credit you in the release notes unless you prefer to stay anonymous.
 
 ## Supported versions
 
-Only the latest release receives security fixes while OSKit is on 0.x.
+Only the latest release receives security fixes while OSKit is on 0.x (currently **0.0.3**). Older versions should be updated.
 
 ## What counts as a security issue
 
@@ -39,6 +39,14 @@ OSKit writes to disks and runs files that may come from other people, so these a
 * The build also runs every Monday and when a release is published, so a broken or changed package is noticed quickly.
 * Dependabot checks Rust dependencies and GitHub Actions daily; minor and patch updates merge once the build passes.
 * To get newer Linux parts, install the newest OSKit release. Systems you already built keep the parts they were made with: rebuild them to pick up fixes.
+
+## How releases are made
+
+* Every download on the Releases page is built by the GitHub Actions workflow in this repository (`.github/workflows/build.yml`) from the source at the tagged commit. Nothing is uploaded by hand.
+* Publishing runs only for the default branch, a `v*` tag, a published release, or a manual run by a maintainer. Pull requests and the weekly test build never publish.
+* In the build workflow only the publish job has write access; the build jobs are read-only. One publish runs at a time. (The separate Dependabot auto-merge workflow also has write access, but only acts on Dependabot pull requests, and never on major updates.)
+* To check a download: it should be attached to the release by `github-actions`, and its version should match the tag. You can also build the same version yourself from the source (see `CONTRIBUTING.md`).
+* The downloads are **not code-signed** yet, so Windows SmartScreen and macOS Gatekeeper will warn. Only download from this repository's Releases page.
 
 ## Things that are by design
 

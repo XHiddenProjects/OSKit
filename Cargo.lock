@@ -1722,7 +1722,7 @@ dependencies = [
 
 [[package]]
 name = "oskit"
-version = "0.0.1"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "eframe",
@@ -1733,7 +1733,7 @@ dependencies = [
 
 [[package]]
 name = "oskit-core"
-version = "0.0.1"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "base64",

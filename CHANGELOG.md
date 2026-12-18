@@ -3,15 +3,24 @@
 All notable changes to OSKit are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.0.3] - 2026-12-17
+
+### Fixed
+- Releases now get their downloads. The release job runs on every build and writes the reason into the run summary when it does not publish (for example on pull request runs).
+- Publishing works from a push to the repository's default branch, from a pushed `v*` tag, from a published release (using that release's own tag), and from "Run workflow". The workflow no longer depends on the branch being called `main`.
+- A release created by hand on GitHub with no files now gets the installers and archives attached.
+- No more duplicate releases: publishing reuses an existing release for the version (whether its tag is `v0.0.3` or `0.0.3`), and only one publish job runs at a time.
+
+### Security
+- Release publishing never runs for pull requests or the weekly test build, and in the build workflow only the publish job has write access.
+- `SECURITY.md` now explains how releases are built and how to check them.
+
 ## [0.0.2] - 2026-12-17
 
 ### Changed
 - Build servers now use `ubuntu-latest` (GitHub is moving it from Ubuntu 24.04 to 26.04 LTS) instead of a fixed version; the Linux ARM64 build uses `ubuntu-26.04-arm` because GitHub has no "latest" label for ARM64.
 - The bundled Linux parts (kernel, drivers, BusyBox) come from the build server's Ubuntu release. The package source for the base files follows that release automatically.
 - The `.deb` package depends on `pkexec` (the old `policykit-1` name still works as an alternative).
-
-### Fixed
-- The release job now also runs on pushes to `main`: when the version in `app/Cargo.toml` has no release yet, it creates the tag and the GitHub release (with that version's changelog notes) and attaches all downloads. Before, it only ran for pushed tags. The job now always runs and writes the reason into the run summary when it does not publish (for example, pull request runs). The workflow no longer depends on the branch being called `main`: it builds on every push and publishes from whichever branch is the repository's default.
 
 ### Security
 - Documented how the bundled Linux parts are kept current, and added them to the scope of the security policy (`SECURITY.md`).
@@ -46,5 +55,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Apple Silicon Macs cannot boot custom USB systems.
 - The cross-platform build workflow has not yet run on GitHub.
 
+[0.0.3]: https://github.com/XHiddenProjects/OSKit/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/XHiddenProjects/OSKit/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/XHiddenProjects/OSKit/releases/tag/v0.0.1
