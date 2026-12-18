@@ -48,6 +48,10 @@ cargo build --release --example boottest -p oskit-core
 * Treat recipes as untrusted input.
 * Keep pull requests focused; describe what you tested and on which system.
 
+## Releasing
+
+Releases are automatic. Bump the version in `core/`, `app/` and `boot/` `Cargo.toml`, add a section for it to `CHANGELOG.md`, and push to the default branch. The workflow builds everything and creates the GitHub release (with that changelog section as its notes). Pull requests only test the build.
+
 ## Dependencies
 
 Dependabot opens update pull requests daily. Minor and patch updates merge by themselves when the build passes; major updates need a human review (check the changelog of the crate, run the boot tests).

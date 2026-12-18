@@ -3,10 +3,7 @@ name: Build OSKit
 on:
   push:
     branches: ["**"]   # any branch; the release job only publishes from the default branch
-    tags: ["v*"]
   pull_request:
-  release:
-    types: [published]
   workflow_dispatch:
   schedule:
     # Weekly, so new Linux kernels, Rust releases and action updates are tested even when nobody pushes.
@@ -15,8 +12,7 @@ on:
 permissions:
   contents: read
 
-# A release made on GitHub also pushes a tag, which starts a second run for the same
-# tag; the newer run replaces the older one so the downloads are attached only once.
+# A newer run on the same branch replaces an older one that is still running.
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
@@ -96,19 +92,21 @@ jobs:
               app=OSKit.app/Contents; mkdir -p $app/MacOS $app/Resources
               cp $bin/oskit $app/MacOS/oskit
               cp -R ../../base $app/Resources/base
+              cp ../../packaging/icons/oskit.icns $app/Resources/oskit.icns
               cat > $app/Info.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <plist version="1.0"><dict>
             <key>CFBundleName</key><string>OSKit</string>
             <key>CFBundleExecutable</key><string>oskit</string>
+            <key>CFBundleIconFile</key><string>oskit</string>
             <key>CFBundleIdentifier</key><string>dev.oskit.app</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.0.3</string>
+            <key>CFBundleShortVersionString</key><string>0.0.4</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
               ;;
-            windows-*) cp $bin/oskit.exe . ; cp -R ../../base base ;;
+            windows-*) cp $bin/oskit.exe . ; cp ../../LICENSE . ; cp -R ../../base base ;;
             *)         cp $bin/oskit . ; cp -R ../../base base ;;
           esac
           cp ../../README.md .
@@ -122,6 +120,11 @@ jobs:
               export PATH="$PATH:$HOME/.dotnet/tools"
               wix build -arch x64 -d Version=$VERSION -d "SourceDir=$(cygpath -w "$PWD/$name")" \
                 -o "OSKit-$VERSION-${{ matrix.name }}.msi" ../packaging/windows/oskit.wxs
+              # Setup program (.exe), built with Inno Setup.
+              choco install innosetup -y --no-progress
+              iscc=$(ls "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe" 2>/dev/null | head -1)
+              MSYS_NO_PATHCONV=1 "$iscc" "/DVersion=$VERSION" "/DSourceDir=$(cygpath -w "$PWD/$name")" \
+                "/DOutDir=$(cygpath -w "$PWD")" "/DIconFile=$(cygpath -w "$PWD/../packaging/icons/oskit.ico")" ../packaging/windows/oskit.iss
               ;;
             macos-*)
               # Disk image (.dmg): drag OSKit to Applications.
@@ -151,20 +154,20 @@ jobs:
           name: OSKit-${{ matrix.name }}
           path: dist/*
 
-  # Publishes the downloads to GitHub Releases:
-  #  * on a push to main, when the version in app/Cargo.toml has no release yet (the tag is created for you);
-  #  * on a pushed tag such as v0.0.3 or a published release.
+  # Publishes by itself: on a push to the default branch, the version in app/Cargo.toml gets a
+  # GitHub release (and its tag) with every installer and archive attached.
+  # To release: bump the version, update CHANGELOG.md, push. Nothing is published by hand.
   release:
     needs: app
     runs-on: ubuntu-latest
-    # One at a time: a push run and a release run must not both create the release.
+    # One at a time, so two runs never create the same release together.
     concurrency:
       group: publish-release
       cancel-in-progress: false
     permissions:
       contents: write
     steps:
-      # Always runs, and says in the summary why it did or did not publish.
+      # Always runs, and says in the run summary why it did or did not publish.
       - id: gate
         env:
           EVENT: ${{ github.event_name }}
@@ -173,20 +176,16 @@ jobs:
         run: |
           publish=false
           case "$EVENT" in
-            pull_request*) why="this is a pull request run; merge it, then the push to $DEFAULT publishes" ;;
+            pull_request*) why="this is a pull request run; after it is merged, the push to $DEFAULT publishes" ;;
             schedule)      why="scheduled runs only test the build" ;;
-            release)       publish=true; why="a release was published" ;;
-            workflow_dispatch) publish=true; why="started by hand with Run workflow" ;;
             *) case "$REF" in
-                 refs/tags/v*)          publish=true; why="tag $REF" ;;
-                 "refs/heads/$DEFAULT") publish=true; why="push to the default branch ($DEFAULT)" ;;
-                 *) why="$REF is not the default branch ($DEFAULT) or a v* tag" ;;
+                 "refs/heads/$DEFAULT") publish=true; why="$EVENT on the default branch ($DEFAULT): the release is created automatically" ;;
+                 *) why="$REF is not the default branch ($DEFAULT)" ;;
                esac ;;
           esac
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
-          echo "### Release: publish=$publish ($why)  [event: $EVENT, ref: $REF]" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Release: publish=$publish ($why)  [event: $EVENT, ref: $REF, commit: ${{ github.sha }}]" >> "$GITHUB_STEP_SUMMARY"
           echo "publish=$publish: $why"
-          echo "(release event tag: ${{ github.event.release.tag_name }}, commit: ${{ github.sha }})" >> "$GITHUB_STEP_SUMMARY"
       - if: steps.gate.outputs.publish == 'true'
         uses: actions/checkout@v7
       - id: tag
@@ -195,21 +194,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           ver="$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)"
-          if [ "${GITHUB_EVENT_NAME}" = release ]; then tag="${{ github.event.release.tag_name }}"
-          elif [ "${GITHUB_REF_TYPE}" = tag ]; then tag="${GITHUB_REF_NAME}"
-          else
-            # Reuse a release that already exists for this version, whether its tag is
-            # "v0.0.3" or "0.0.3", so a second copy is never created.
-            tag=""
-            for c in "v$ver" "$ver"; do
-              if gh release view "$c" >/dev/null 2>&1; then tag="$c"; break; fi
-            done
-            [ -n "$tag" ] || tag="v$ver"
-          fi
+          # Reuse a release that already exists for this version, whether its tag is
+          # "v0.0.4" or "0.0.4", so a second copy is never created.
+          tag=""
+          for c in "v$ver" "$ver"; do
+            if gh release view "$c" >/dev/null 2>&1; then tag="$c"; break; fi
+          done
+          [ -n "$tag" ] || tag="v$ver"
           echo "name=$tag" >> "$GITHUB_OUTPUT"
-          # On a branch push, skip only if the release already has files attached
-          # (a release created by hand with no files still gets the downloads).
-          if [ "${GITHUB_REF_TYPE}" != tag ] && [ "${GITHUB_EVENT_NAME}" = push ]; then
+          # On a push, skip if the release already has files (this version was published).
+          # A manual run always attaches the files again.
+          if [ "${GITHUB_EVENT_NAME}" = push ]; then
             n=$(gh release view "$tag" --json assets --jq '.assets | length' 2>/dev/null || echo -1)
             if [ "$n" -gt 0 ]; then echo "$tag already has $n files; nothing to publish."; echo "skip=true" >> "$GITHUB_OUTPUT"; fi
           fi

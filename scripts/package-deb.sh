@@ -5,7 +5,8 @@ set -e
 arch=$1 bin=$2 version=$3 out=$4
 here="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(mktemp -d)"; chmod 755 "$root"
-install -d "$root/opt/oskit" "$root/usr/bin" "$root/usr/share/applications" "$root/DEBIAN"
+install -d "$root/opt/oskit" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/icons/hicolor/256x256/apps" "$root/DEBIAN"
+cp "$here/packaging/linux/oskit.png" "$root/usr/share/icons/hicolor/256x256/apps/oskit.png"
 install -m 755 "$bin" "$root/opt/oskit/oskit"
 cp -R "$here/base" "$root/opt/oskit/base"
 cp "$here/README.md" "$root/opt/oskit/"
@@ -16,6 +17,7 @@ Type=Application
 Name=OSKit
 Comment=Build your own operating system
 Exec=oskit
+Icon=oskit
 Terminal=false
 Categories=Utility;System;
 DESKTOP

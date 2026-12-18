@@ -3,6 +3,19 @@
 All notable changes to OSKit are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.0.4] - 2026-12-18
+
+### Added
+- App icon: shown in the window title bar and taskbar, on `oskit.exe` in Windows, on the macOS app (`OSKit.app`), and in the menu entries of the Linux packages and the AppImage.
+- Windows setup program (`OSKit-<version>-windows-x64-setup.exe`, built with Inno Setup) next to the `.msi` and the `.zip`. It adds a Start menu entry, an optional desktop shortcut and an uninstaller.
+
+### Changed
+- Releases now publish themselves. A push to the default branch creates the GitHub release for the version in `app/Cargo.toml` (and its tag) and attaches every download. The separate "release published", tag-push and "Run workflow" publishing paths are removed; to release, bump the version, update this file and push.
+- Publishing is limited to the default branch. Pull requests, other branches and the weekly build never publish.
+
+### Security
+- Fewer ways to publish: only a push to the default branch can create a release, so a tag or a hand-made release can no longer start a publish run. `SECURITY.md` describes the new release process.
+
 ## [0.0.3] - 2026-12-17
 
 ### Fixed
@@ -55,6 +68,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Apple Silicon Macs cannot boot custom USB systems.
 - The cross-platform build workflow has not yet run on GitHub.
 
+[0.0.4]: https://github.com/XHiddenProjects/OSKit/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/XHiddenProjects/OSKit/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/XHiddenProjects/OSKit/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/XHiddenProjects/OSKit/releases/tag/v0.0.1

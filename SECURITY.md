@@ -18,7 +18,7 @@ We will credit you in the release notes unless you prefer to stay anonymous.
 
 ## Supported versions
 
-Only the latest release receives security fixes while OSKit is on 0.x (currently **0.0.3**). Older versions should be updated.
+Only the latest release receives security fixes while OSKit is on 0.x (currently **0.0.4**). Older versions should be updated.
 
 ## What counts as a security issue
 
@@ -43,10 +43,10 @@ OSKit writes to disks and runs files that may come from other people, so these a
 ## How releases are made
 
 * Every download on the Releases page is built by the GitHub Actions workflow in this repository (`.github/workflows/build.yml`) from the source at the tagged commit. Nothing is uploaded by hand.
-* Publishing runs only for the default branch, a `v*` tag, a published release, or a manual run by a maintainer. Pull requests and the weekly test build never publish.
+* Publishing is automatic and runs only for a push to the repository's default branch. Pull requests, other branches, tags, hand-made releases and the weekly test build never publish.
 * In the build workflow only the publish job has write access; the build jobs are read-only. One publish runs at a time. (The separate Dependabot auto-merge workflow also has write access, but only acts on Dependabot pull requests, and never on major updates.)
 * To check a download: it should be attached to the release by `github-actions`, and its version should match the tag. You can also build the same version yourself from the source (see `CONTRIBUTING.md`).
-* The downloads are **not code-signed** yet, so Windows SmartScreen and macOS Gatekeeper will warn. Only download from this repository's Releases page.
+* The downloads are **not code-signed** yet, so Windows SmartScreen (for the `.msi` and setup `.exe`) and macOS Gatekeeper will warn. Only download from this repository's Releases page.
 
 ## Things that are by design
 

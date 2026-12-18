@@ -29,8 +29,17 @@ fn main() -> eframe::Result<()> {
         }
         _ => {}
     }
+    // The same picture as the app icon on disk; shown in the title bar, taskbar and dock.
+    let icon = image::load_from_memory(include_bytes!("../../packaging/icons/oskit-256.png"))
+        .ok()
+        .map(|i| i.to_rgba8())
+        .map(|i| egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() });
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([1100.0, 720.0]).with_min_inner_size([800.0, 560.0]);
+    if let Some(icon) = icon {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 720.0]).with_min_inner_size([800.0, 560.0]),
+        viewport,
         ..Default::default()
     };
     eframe::run_native("OSKit", options, Box::new(|cc| Ok(Box::new(ui::App::new(cc)))))

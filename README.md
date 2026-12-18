@@ -8,7 +8,7 @@ Get the build for your computer from the GitHub **Releases** page (or the **Acti
 
 | System | Installer | Archive (no install) |
 |---|---|---|
-| Windows x64 | `OSKit-<version>-windows-x64.msi` | `OSKit-windows-x64.zip` |
+| Windows x64 | `OSKit-<version>-windows-x64-setup.exe` or `OSKit-<version>-windows-x64.msi` | `OSKit-windows-x64.zip` |
 | macOS Apple Silicon | `OSKit-<version>-macos-arm64.dmg` | `OSKit-macos-arm64.tar.gz` |
 | macOS Intel | `OSKit-<version>-macos-intel.dmg` | `OSKit-macos-intel.tar.gz` |
 | Linux x64 | `OSKit-<version>-linux-amd64.deb`, `OSKit-<version>-linux-x86_64.rpm`, `OSKit-<version>-linux-x86_64.AppImage` | `OSKit-linux-x64.tar.gz` |
