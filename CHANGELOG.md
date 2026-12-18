@@ -10,6 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The bundled Linux parts (kernel, drivers, BusyBox) come from the build server's Ubuntu release. The package source for the base files follows that release automatically.
 - The `.deb` package depends on `pkexec` (the old `policykit-1` name still works as an alternative).
 
+### Fixed
+- The release job now also runs on pushes to `main`: when the version in `app/Cargo.toml` has no release yet, it creates the tag and the GitHub release (with that version's changelog notes) and attaches all downloads. Before, it only ran for pushed tags. The job now always runs and writes the reason into the run summary when it does not publish (for example, pull request runs). The workflow no longer depends on the branch being called `main`: it builds on every push and publishes from whichever branch is the repository's default.
+
 ### Security
 - Documented how the bundled Linux parts are kept current, and added them to the scope of the security policy (`SECURITY.md`).
 - Systems built with earlier versions keep their old Linux parts; rebuild them to receive newer Ubuntu fixes.
