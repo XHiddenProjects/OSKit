@@ -121,8 +121,11 @@ jobs:
               wix build -arch x64 -d Version=$VERSION -d "SourceDir=$(cygpath -w "$PWD/$name")" \
                 -o "OSKit-$VERSION-${{ matrix.name }}.msi" ../packaging/windows/oskit.wxs
               # Setup program (.exe), built with Inno Setup.
-              choco install innosetup -y --no-progress
-              iscc=$(ls "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe" 2>/dev/null | head -1)
+              find_iscc() { ls "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe" 2>/dev/null | head -1; }
+              iscc=$(find_iscc)
+              # The runner may already have it; choco exits with code 2 in that case.
+              if [ -z "$iscc" ]; then choco install innosetup -y --no-progress || true; iscc=$(find_iscc); fi
+              [ -n "$iscc" ] || { echo "Inno Setup (ISCC.exe) was not found"; exit 1; }
               MSYS_NO_PATHCONV=1 "$iscc" "/DVersion=$VERSION" "/DSourceDir=$(cygpath -w "$PWD/$name")" \
                 "/DOutDir=$(cygpath -w "$PWD")" "/DIconFile=$(cygpath -w "$PWD/../packaging/icons/oskit.ico")" ../packaging/windows/oskit.iss
               ;;
