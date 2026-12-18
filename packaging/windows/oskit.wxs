@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Windows installer. Build: wix build -arch x64 -d Version=0.0.1 -d SourceDir=<folder with oskit.exe and base\> oskit.wxs -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="OSKit" Manufacturer="XHiddenProjects" Version="$(var.Version)"
+           UpgradeCode="6f4b9d52-3a1e-4c7b-9a58-2d0e6b7c41f3" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of OSKit is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="OSKit">
+        <Component Id="MainExe" Bitness="always64">
+          <File Id="OskitExe" Source="$(var.SourceDir)\oskit.exe" KeyPath="yes">
+            <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="OSKit"
+                      WorkingDirectory="INSTALLFOLDER" Advertise="yes" />
+          </File>
+        </Component>
+        <Component Id="Docs" Bitness="always64">
+          <File Source="$(var.SourceDir)\README.md" />
+        </Component>
+        <!-- The Linux base files must stay next to oskit.exe. -->
+        <Directory Id="BaseDir" Name="base">
+          <Files Include="$(var.SourceDir)\base\**" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+  </Package>
+</Wix>

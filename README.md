@@ -4,9 +4,17 @@ Build your own operating system, try it in a virtual machine, and put it on a US
 Written in Rust. Runs on Windows, Linux and macOS.
 
 ## Download
-Get the build for your computer from the GitHub **Releases** page (or the **Actions** tab for the latest build):
-Windows (`.zip`), macOS Apple Silicon and Intel (`OSKit.app` in a `.tar.gz`), Linux x64 and ARM64 (`.tar.gz`).
-Keep the `base` folder next to the program. On macOS, right-click the app and choose Open the first time.
+Get the build for your computer from the GitHub **Releases** page (or the **Actions** tab for the latest build).
+
+| System | Installer | Archive (no install) |
+|---|---|---|
+| Windows x64 | `OSKit-<version>-windows-x64.msi` | `OSKit-windows-x64.zip` |
+| macOS Apple Silicon | `OSKit-<version>-macos-arm64.dmg` | `OSKit-macos-arm64.tar.gz` |
+| macOS Intel | `OSKit-<version>-macos-intel.dmg` | `OSKit-macos-intel.tar.gz` |
+| Linux x64 | `OSKit-<version>-linux-amd64.deb`, `OSKit-<version>-linux-x86_64.rpm`, `OSKit-<version>-linux-x86_64.AppImage` | `OSKit-linux-x64.tar.gz` |
+| Linux ARM64 | `OSKit-<version>-linux-arm64.deb`, `OSKit-<version>-linux-aarch64.rpm`, `OSKit-<version>-linux-aarch64.AppImage` | `OSKit-linux-arm64.tar.gz` |
+
+With an archive, keep the `base` folder next to the program. On macOS, right-click the app and choose Open the first time (it is not code-signed). An AppImage needs `chmod +x` before it runs. On Windows, SmartScreen may warn about an unsigned installer.
 
 ## Using it
 1. **Start** – pick a template (Mini Linux, own kernel, rescue stick, or an existing ISO).

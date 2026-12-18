@@ -16,10 +16,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - USB export: lists only USB/removable drives, requires typing `ERASE`, verifies by reading the stick back; also saves a plain `.img` file.
 - Shareable `.oskit` recipe files. Imported recipes cannot point to files on your computer, and unknown settings are rejected.
 - Support for Windows, macOS (Apple Silicon and Intel) and Linux (x64 and ARM64).
-- GitHub workflow that builds and tests everything, packages downloads for all five targets, and publishes a release when a `v*` tag is pushed.
+- GitHub workflow that builds and tests everything, packages downloads for all five targets (installers: `.msi` for Windows, `.dmg` for macOS, `.deb`, `.rpm` and AppImage for Linux; plus `.zip` / `.tar.gz` archives), and publishes a release when a `v*` tag is pushed.
 - Security policy with private vulnerability reporting, contributing guide, code of conduct, support guide, issue forms, pull request template, Dependabot and CODEOWNERS.
 - Dependabot now checks daily and groups minor and patch updates; they merge automatically once the build passes. Major updates wait for review.
-- The build workflow also runs every Monday, so new Linux kernels and Rust releases are tested without a push.
+- The build workflow also runs when a release is published, and every Monday, so new Linux kernels and Rust releases are tested without a push.
 
 ### Changed
 - Renamed the project from OSForge to OSKit (recipe files are now `.oskit`).

@@ -38,9 +38,9 @@ jobs:
         env:
           RUSTC_BOOTSTRAP: "1"
           BOOT_CARGO_FLAGS: -Zbuild-std=core,alloc,compiler_builtins -Zbuild-std-features=compiler-builtins-mem
-        run: scripts/build-boot.sh
+        run: sh scripts/build-boot.sh
       - name: Make Linux base files
-        run: scripts/make-all-base-packs.sh
+        run: sh scripts/make-all-base-packs.sh
       - name: Boot tests in a virtual machine
         run: |
           cargo build --release --example boottest -p oskit-core
@@ -112,9 +112,39 @@ jobs:
           esac
           cp ../../README.md .
           cd ..
-          if [ "${{ runner.os }}" = Windows ]; then 7z a -tzip OSKit-${{ matrix.name }}.zip OSKit-${{ matrix.name }} >/dev/null
-          else tar czf OSKit-${{ matrix.name }}.tar.gz OSKit-${{ matrix.name }}; fi
-          rm -rf OSKit-${{ matrix.name }}
+          VERSION=$(grep -m1 '^version' ../app/Cargo.toml | cut -d'"' -f2)
+          name=OSKit-${{ matrix.name }}
+          case "${{ matrix.name }}" in
+            windows-*)
+              # Installer (.msi): installs to Program Files and adds a Start menu entry.
+              dotnet tool install --global wix --version 5.0.2
+              export PATH="$PATH:$HOME/.dotnet/tools"
+              wix build -arch x64 -d Version=$VERSION -d "SourceDir=$(cygpath -w "$PWD/$name")" \
+                -o "OSKit-$VERSION-${{ matrix.name }}.msi" ../packaging/windows/oskit.wxs
+              ;;
+            macos-*)
+              # Disk image (.dmg): drag OSKit to Applications.
+              mkdir dmg && cp -R "$name/OSKit.app" dmg/ && ln -s /Applications dmg/Applications
+              hdiutil create -volname OSKit -srcfolder dmg -ov -format UDZO "OSKit-$VERSION-${{ matrix.name }}.dmg"
+              rm -rf dmg
+              ;;
+            linux-*)
+              case "${{ matrix.name }}" in
+                linux-x64)   deb=amd64; rpm=x86_64;  ai=x86_64  ;;
+                linux-arm64) deb=arm64; rpm=aarch64; ai=aarch64 ;;
+              esac
+              bin="$PWD/../target/${{ matrix.target }}/release/oskit"
+              sudo apt-get install -y rpm
+              sh ../scripts/package-deb.sh $deb "$bin" $VERSION "$PWD"        # Debian, Ubuntu, Mint
+              sh ../scripts/package-rpm.sh $rpm "$bin" $VERSION "$PWD"        # Fedora, openSUSE, RHEL
+              sh ../scripts/package-appimage.sh $ai "$bin" $VERSION "$PWD"    # runs anywhere, no install
+              ;;
+          esac
+          # Archive (.zip / .tar.gz) of the same files.
+          if [ "${{ runner.os }}" = Windows ]; then 7z a -tzip $name.zip $name >/dev/null
+          else tar czf $name.tar.gz $name; fi
+          rm -rf $name
+          ls -lh .
       - uses: actions/upload-artifact@v7
         with:
           name: OSKit-${{ matrix.name }}

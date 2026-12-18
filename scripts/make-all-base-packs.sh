@@ -26,6 +26,6 @@ for pair in amd64:x86_64 arm64:aarch64; do
     apt-get download "linux-image-$ver:$deb" "linux-modules-$ver:$deb" "busybox-static:$deb" >/dev/null
     for f in *.deb; do dpkg -x "$f" root; done
     chmod -R u+rwX root
-    "$here/scripts/make-base-pack.sh" "$name" "$tmp/$deb/root" "$ver"
+    sh "$here/scripts/make-base-pack.sh" "$name" "$tmp/$deb/root" "$ver"
 done
 rm -rf "$tmp"

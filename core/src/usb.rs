@@ -162,7 +162,12 @@ fn sh_quote(s: &str) -> String {
 /// Asks the operating system for administrator rights and re-runs this program
 /// as `<exe> write-usb <image> <device>`.
 pub fn write_image_elevated(image: &Path, drive: &Drive) -> Result<()> {
-    let exe = std::env::current_exe()?;
+    // Inside an AppImage the program lives in a mount that administrator accounts cannot
+    // enter, so run the .AppImage file itself.
+    let exe = match std::env::var_os("APPIMAGE") {
+        Some(p) if cfg!(target_os = "linux") => std::path::PathBuf::from(p),
+        _ => std::env::current_exe()?,
+    };
     let (image, exe_s) = (image.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned());
     let ok = if cfg!(target_os = "linux") {
         Command::new("pkexec").arg(&exe).args(["write-usb", &image, &drive.device]).status()?.success()

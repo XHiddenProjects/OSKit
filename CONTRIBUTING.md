@@ -26,8 +26,8 @@ documentation fixes are just as valuable.
 
 ```sh
 rustup component add rust-src
-RUSTC_BOOTSTRAP=1 BOOT_CARGO_FLAGS="-Zbuild-std=core,alloc,compiler_builtins -Zbuild-std-features=compiler-builtins-mem" scripts/build-boot.sh
-scripts/make-all-base-packs.sh        # Debian/Ubuntu with sudo
+RUSTC_BOOTSTRAP=1 BOOT_CARGO_FLAGS="-Zbuild-std=core,alloc,compiler_builtins -Zbuild-std-features=compiler-builtins-mem" sh scripts/build-boot.sh
+sh scripts/make-all-base-packs.sh      # Debian/Ubuntu with sudo
 cargo run -p oskit --release
 ```
 
