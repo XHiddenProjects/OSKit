@@ -19,13 +19,15 @@ With an archive, keep the `base` folder next to the program. On macOS, right-cli
 ## Using it
 1. **Start** – pick a template (Mini Linux, own kernel, rescue stick, or an existing ISO).
 2. **Basics** – name it, choose Intel/AMD or ARM64.
-3. **Boot screen** – colours, title, logo, progress style, with a live preview.
-4. **System** – kernel settings (Linux parameters, or which commands your own kernel has), start-up script, welcome text.
-5. **Test** – runs in QEMU. Logs, snapshots, restart fresh.
-6. **USB stick** – lists only USB drives, needs you to type ERASE, writes and verifies.
-7. **Share** – a recipe is one small `.oskit` file.
+3. **Boot screen** – colours or a fade, title size, footer, logo, progress style, with a live preview.
+4. **Boot menu** – up to 9 start-up choices with a countdown.
+5. **System** – Linux: prompt, time zone, environment, extra files, kernel options, start-up script. Own kernel: commands, your own commands, text size.
+6. **Advanced** – build options and the whole recipe as editable text.
+7. **Test** – runs in QEMU with memory steps, network, extra disk. Logs, snapshots, restart fresh.
+8. **USB stick** – lists only USB drives, needs you to type ERASE, writes and verifies.
+9. **Share** – a recipe is one small `.oskit` file.
 
-You need [QEMU](https://qemu.org) for step 5 (`brew install qemu`, `winget install SoftwareFreedomConservancy.QEMU`, or your Linux package manager).
+You need [QEMU](https://qemu.org) for step 7 (`brew install qemu`, `winget install SoftwareFreedomConservancy.QEMU`, or your Linux package manager).
 
 ## What is built
 * `boot/` – UEFI boot program + the OSKit kernel (`no_std` Rust, x86_64 and aarch64): boot screen, command line, own serial/PS2 drivers in standalone mode, Linux loader.

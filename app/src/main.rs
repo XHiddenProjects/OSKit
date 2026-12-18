@@ -1,6 +1,7 @@
 //! OSKit: build your own operating system, test it in a virtual machine, put it on a USB stick.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod theme;
 mod ui;
 
 use oskit_core::{image_builder, usb, Recipe};

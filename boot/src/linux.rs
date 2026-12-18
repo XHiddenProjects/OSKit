@@ -7,7 +7,7 @@ use uefi::proto::loaded_image::LoadedImage;
 use uefi::proto::BootPolicy;
 use uefi::{CString16, Status};
 
-pub fn boot_linux(cmdline: &str) -> uefi::Result {
+pub fn boot_linux(cmdline: &str, extra: &str) -> uefi::Result {
     let device = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle())?
         .device()
         .ok_or(Status::NOT_FOUND)?;
@@ -34,6 +34,10 @@ pub fn boot_linux(cmdline: &str) -> uefi::Result {
     // The kernel reads its command line as UTF-16; it must outlive `start_image`.
     let mut options = vec![0u16; 0];
     options.extend(cmdline.encode_utf16());
+    if !extra.trim().is_empty() {
+        options.push(u16::from(b' '));
+        options.extend(extra.trim().encode_utf16());
+    }
     options.push(0);
     {
         let mut image = boot::open_protocol_exclusive::<LoadedImage>(kernel)?;

@@ -18,7 +18,7 @@ We will credit you in the release notes unless you prefer to stay anonymous.
 
 ## Supported versions
 
-Only the latest release receives security fixes while OSKit is on 0.x (currently **0.0.4**). Older versions should be updated.
+Only the latest release receives security fixes while OSKit is on 0.x (currently **0.1.0**). Older versions should be updated.
 
 ## What counts as a security issue
 
@@ -50,6 +50,7 @@ OSKit writes to disks and runs files that may come from other people, so these a
 
 ## Things that are by design
 
+* A recipe can contain **extra files**, **environment variables**, **custom commands** and **boot menu entries** (kernel parameters or commands). They are written into, or run inside, the system you build, never on your computer. Extra file paths are checked when a recipe is validated and the sizes of every field are limited, but treat all of it as code and content from its author.
 * A recipe can contain a **start-up script**. It runs inside the *virtual machine or USB system you build*, not on your computer, but it is still code: only import recipes from people you trust.
 * The boot program is **not signed**, so it does not start with Secure Boot turned on. This is documented, not a vulnerability.
 * The Linux systems OSKit builds have a root shell and no password. They are meant for testing and personal use, not for servers.

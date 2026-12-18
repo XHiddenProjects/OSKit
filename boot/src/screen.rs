@@ -17,6 +17,8 @@ pub struct Screen {
     bgr: bool,
     pub fg: u32,
     pub bg: u32,
+    /// Size of console text: 1 = normal.
+    pub scale: usize,
     x: usize,
     y: usize,
 }
@@ -34,7 +36,7 @@ impl Screen {
         };
         let (w, h) = info.resolution();
         let fb = gop.frame_buffer().as_mut_ptr().cast::<u32>();
-        Some(Screen { fb, w, h, stride: info.stride(), bgr, fg: 0xffffff, bg: 0, x: 0, y: 0 })
+        Some(Screen { fb, w, h, stride: info.stride(), bgr, fg: 0xffffff, bg: 0, scale: 1, x: 0, y: 0 })
     }
 
     fn native(&self, rgb: u32) -> u32 {
@@ -91,10 +93,19 @@ impl Screen {
         }
     }
 
+    /// Text at any position (used by the boot menu).
+    pub fn text_at(&mut self, text: &str, x: usize, y: usize, scale: usize, color: u32) {
+        let mut px = x;
+        for c in text.chars() {
+            self.glyph(c, px, y, scale, color);
+            px += CW * scale;
+        }
+    }
+
     fn newline(&mut self) {
         self.x = 0;
         self.y += 1;
-        let rows = (self.h - 2 * MARGIN) / LINE;
+        let rows = (self.h - 2 * MARGIN) / (LINE * self.scale);
         if self.y >= rows {
             // Scroll by clearing: reading video memory back is very slow on real PCs.
             self.rect(0, 0, self.w, self.h, self.bg);
@@ -103,24 +114,25 @@ impl Screen {
     }
 
     pub fn put(&mut self, c: char) {
-        let cols = (self.w - 2 * MARGIN) / CW;
+        let sc = self.scale;
+        let cols = (self.w - 2 * MARGIN) / (CW * sc);
         match c {
             '\n' => self.newline(),
             '\r' => self.x = 0,
             '\x08' => {
                 if self.x > 0 {
                     self.x -= 1;
-                    let (px, py) = (MARGIN + self.x * CW, MARGIN + self.y * LINE);
-                    self.rect(px, py, CW, LINE, self.bg);
+                    let (px, py) = (MARGIN + self.x * CW * sc, MARGIN + self.y * LINE * sc);
+                    self.rect(px, py, CW * sc, LINE * sc, self.bg);
                 }
             }
             c => {
                 if self.x >= cols {
                     self.newline();
                 }
-                let (px, py) = (MARGIN + self.x * CW, MARGIN + self.y * LINE);
-                self.rect(px, py, CW, LINE, self.bg);
-                self.glyph(c, px, py, 1, self.fg);
+                let (px, py) = (MARGIN + self.x * CW * sc, MARGIN + self.y * LINE * sc);
+                self.rect(px, py, CW * sc, LINE * sc, self.bg);
+                self.glyph(c, px, py, sc, self.fg);
                 self.x += 1;
             }
         }

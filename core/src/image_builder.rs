@@ -68,9 +68,19 @@ pub fn linux_cmdline(r: &Recipe) -> String {
         Arch::Aarch64 => "ttyAMA0,115200",
     };
     // The last console= becomes /dev/console: the screen.
-    let mut s = format!("initrd=\\oskit\\initrd.img console={serial} console=tty0 rdinit=/init panic=10");
+    let mut s = format!("initrd=\\oskit\\initrd.img console={serial} console=tty0 rdinit=/init panic={}", l.panic_seconds);
     if l.quiet {
-        s.push_str(" quiet loglevel=3");
+        s.push_str(" quiet");
+    }
+    s.push_str(&format!(" loglevel={}", l.log_level.min(7)));
+    if !l.acpi {
+        s.push_str(" acpi=off");
+    }
+    if l.memory_limit_mb > 0 {
+        s.push_str(&format!(" mem={}M", l.memory_limit_mb));
+    }
+    if !l.video.trim().is_empty() {
+        s.push_str(&format!(" video={}", l.video.trim()));
     }
     if l.safe_graphics {
         s.push_str(" nomodeset");
@@ -96,7 +106,23 @@ fn boot_config(r: &Recipe) -> String {
         format!("accent={}", hex(b.accent)),
         format!("seconds={}", b.seconds),
         format!("progress={}", b.progress),
+        format!("title_scale={}", b.title_scale.clamp(1, 5)),
+        format!("gradient={}", u8::from(b.gradient)),
+        format!("bg2={}", hex(b.background2)),
+        format!("footer={}", one_line(&b.footer)),
     ];
+    let m = &r.menu;
+    if m.enabled && !m.entries.is_empty() {
+        lines.push("menu=1".into());
+        lines.push(format!("menu_title={}", one_line(&m.title)));
+        lines.push(format!("menu_seconds={}", m.seconds));
+        lines.push(format!("menu_default={}", m.default_entry.min(m.entries.len() - 1)));
+        lines.push(format!("menu_count={}", m.entries.len().min(9)));
+        for (i, e) in m.entries.iter().take(9).enumerate() {
+            lines.push(format!("menu{i}_name={}", one_line(&e.name)));
+            lines.push(format!("menu{i}_args={}", one_line(&e.parameters)));
+        }
+    }
     if r.kind == Kind::Linux {
         lines.push(format!("cmdline={}", linux_cmdline(r)));
     } else {
@@ -106,6 +132,12 @@ fn boot_config(r: &Recipe) -> String {
         lines.push(format!("autorun={}", one_line(&k.autorun)));
         lines.push(format!("commands={}", one_line(&k.commands.join(","))));
         lines.push(format!("hardware={}", if k.standalone { "standalone" } else { "compatible" }));
+        lines.push(format!("text_scale={}", k.text_scale.clamp(1, 3)));
+        for c in &k.custom_commands {
+            // A real line break would end the setting, so it is written as the two characters \n.
+            let text = c.output.replace("\r\n", "\n").replace('\r', "").replace('\n', "\\n");
+            lines.push(format!("cmd.{}={}", c.name, text));
+        }
     }
     lines.join("\n") + "\n"
 }
@@ -165,6 +197,19 @@ const APPLETS: &[&str] = &[
     "chmod", "chown", "id", "whoami", "pwd", "touch", "wc", "sort", "dd", "lsblk", "lsmod", "lspci", "lsusb",
 ];
 
+/// What every shell reads at start: prompt, time zone and the recipe's environment.
+fn profile(l: &crate::recipe::LinuxSettings) -> String {
+    let quote = |v: &str| format!("'{}'", v.replace('\'', "'\\''"));
+    let mut p = format!("export PATH=/bin HOME=/root PS1={}\nexport TZ={}\n", quote(&one_line(&l.prompt)), quote(&one_line(&l.timezone)));
+    for line in l.environment.lines().map(str::trim).filter(|x| !x.is_empty()) {
+        if let Some((k, v)) = line.split_once('=') {
+            p.push_str(&format!("export {k}={}\n", quote(v)));
+        }
+    }
+    p.push_str("alias poweroff='poweroff -f'\nalias reboot='reboot -f'\ncd\n");
+    p
+}
+
 pub fn build_initramfs(r: &Recipe, busybox: &[u8], modules: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
     let l = &r.linux;
     let mut c = Cpio::default();
@@ -183,11 +228,7 @@ pub fn build_initramfs(r: &Recipe, busybox: &[u8], modules: &[(String, Vec<u8>)]
     c.file("etc/motd", 0o644, format!("{}\n\n", l.welcome).as_bytes());
     c.file("etc/passwd", 0o644, b"root:x:0:0:root:/root:/bin/sh\n");
     c.file("etc/udhcpc.sh", 0o755, UDHCPC.as_bytes());
-    c.file(
-        "etc/profile",
-        0o644,
-        b"export PATH=/bin HOME=/root PS1='\\h:\\w# '\nalias poweroff='poweroff -f'\nalias reboot='reboot -f'\ncd\n",
-    );
+    c.file("etc/profile", 0o644, profile(l).as_bytes());
     if l.network {
         c.file("etc/network-on", 0o644, b"");
     }
@@ -197,6 +238,24 @@ pub fn build_initramfs(r: &Recipe, busybox: &[u8], modules: &[(String, Vec<u8>)]
     }
     for (name, data) in modules {
         c.file(&format!("modules/{name}"), 0o644, data);
+    }
+    // Extra files come last so they can replace the defaults (for example /etc/motd).
+    let mut made: std::collections::HashSet<String> = ["bin", "dev", "etc", "proc", "sys", "mnt", "tmp", "root", "modules"].iter().map(|d| d.to_string()).collect();
+    for f in &l.files {
+        let rel = f.path.trim_start_matches('/');
+        let mut dir = String::new();
+        let parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
+        for part in &parts[..parts.len().saturating_sub(1)] {
+            if !dir.is_empty() {
+                dir.push('/');
+            }
+            dir.push_str(part);
+            if made.insert(dir.clone()) {
+                c.dir(&dir);
+            }
+        }
+        let text = f.content.replace('\r', "");
+        c.file(&parts.join("/"), if text.starts_with("#!") { 0o755 } else { 0o644 }, text.as_bytes());
     }
     let mut gz = GzEncoder::new(Vec::new(), Compression::default());
     gz.write_all(&c.finish())?;
@@ -228,12 +287,21 @@ fn collect_files(r: &Recipe, base: Option<&BasePack>) -> Result<Vec<(String, Vec
     Ok(files)
 }
 
-fn write_fat(files: &[(String, Vec<u8>)], size: u64) -> Result<Vec<u8>> {
+/// The 11-character, upper-case, space-padded name FAT file systems use.
+fn volume_label(label: &str) -> [u8; 11] {
+    let mut out = [b' '; 11];
+    for (slot, c) in out.iter_mut().zip(label.chars().filter(char::is_ascii_alphanumeric)) {
+        *slot = c.to_ascii_uppercase() as u8;
+    }
+    out
+}
+
+fn write_fat(files: &[(String, Vec<u8>)], size: u64, label: &str) -> Result<Vec<u8>> {
     let mut disk = Cursor::new(vec![0u8; size as usize]);
     let opts = fatfs::FormatVolumeOptions::new()
         .fat_type(fatfs::FatType::Fat32)
         .bytes_per_cluster(512)
-        .volume_label(*b"OSKIT      ");
+        .volume_label(volume_label(label));
     fatfs::format_volume(&mut disk, opts).context("Could not format the boot partition")?;
     {
         disk.seek(SeekFrom::Start(0))?;
@@ -329,10 +397,18 @@ pub fn build(r: &Recipe, out: &Path, progress: &dyn Fn(&str)) -> Result<()> {
     let files = collect_files(r, base.as_ref())?;
     let content: u64 = files.iter().map(|f| f.1.len() as u64).sum();
     // FAT32 needs at least 65525 clusters; leave some free room as well.
-    let size = (content + content / 8 + (16 << 20)).max(48 << 20).next_multiple_of(1 << 20);
+    let auto = (content + content / 8 + (16 << 20)).max(48 << 20).next_multiple_of(1 << 20);
+    let size = if r.build.image_size_mb == 0 {
+        auto
+    } else {
+        let want = u64::from(r.build.image_size_mb) << 20;
+        let needed = content + content / 16 + (4 << 20);
+        ensure!(want >= needed, "The boot partition is too small: this system needs at least {} MB.", needed.div_ceil(1 << 20));
+        want.next_multiple_of(1 << 20)
+    };
     ensure!(size < 2 << 30, "The system is too large.");
     progress("Creating the boot partition");
-    let partition = write_fat(&files, size)?;
+    let partition = write_fat(&files, size, &r.build.volume_label)?;
     progress("Writing the disk image");
     // Build next to the target and rename, so a failure never leaves half an image.
     let tmp = out.with_extension("part");
@@ -381,6 +457,43 @@ mod tests {
         fs.root_dir().open_file("oskit/config.txt").unwrap().read_to_string(&mut text).unwrap();
         assert!(text.starts_with("mode=kernel\n"));
         assert!(fs.root_dir().open_file("EFI/BOOT/BOOTX64.EFI").is_ok());
+    }
+
+    #[test]
+    fn extra_files_environment_and_menu_are_written() {
+        let mut r = Recipe::default();
+        r.linux.environment = "EDITOR=vi\nGREETING=it's me".into();
+        r.linux.files = vec![crate::recipe::ExtraFile { path: "/opt/tools/hello.sh".into(), content: "#!/bin/sh\necho hi\n".into() }];
+        let cpio = build_initramfs(&r, b"bb", &[]).unwrap();
+        let mut raw = Vec::new();
+        flate2::read::GzDecoder::new(&cpio[..]).read_to_end(&mut raw).unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.contains("opt/tools/hello.sh") && text.contains("echo hi"));
+        assert!(text.contains("export GREETING='it'\\''s me'"));
+        assert!(text.contains("export TZ='UTC'"));
+        let mut k = Recipe { kind: Kind::Kernel, ..Recipe::default() };
+        k.menu.enabled = true;
+        k.menu.entries = crate::recipe::BootMenu::suggested(Kind::Kernel);
+        k.kernel.custom_commands = vec![crate::recipe::CustomCommand { name: "hi".into(), output: "line1\nline2".into() }];
+        let cfg = boot_config(&k);
+        assert!(cfg.contains("menu_count=3\n") && cfg.contains("menu1_args=sysinfo; cpu\n"));
+        assert!(cfg.contains("cmd.hi=line1\\nline2\n"), "{cfg}");
+    }
+
+    #[test]
+    fn volume_label_is_padded_upper_case() {
+        assert_eq!(&volume_label("my os1"), b"MYOS1      ");
+    }
+
+    #[test]
+    fn too_small_partition_is_refused_in_plain_words() {
+        let out = std::env::temp_dir().join(format!("oskit-small-{}.img", std::process::id()));
+        let mut r = Recipe { kind: Kind::Kernel, ..Recipe::default() };
+        r.build.image_size_mb = 48;
+        build(&r, &out, &|_| {}).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        r.build.image_size_mb = 1;
+        assert!(r.validate().is_err());
     }
 
     #[test]

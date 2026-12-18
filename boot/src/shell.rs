@@ -9,6 +9,31 @@ pub struct Machine {
     pub usable_mib: u64,
 }
 
+/// The processor's name, read with the CPUID instruction.
+#[cfg(target_arch = "x86_64")]
+#[allow(unused_unsafe)]
+fn cpu_name(buf: &mut [u8; 48]) -> &str {
+    use core::arch::x86_64::__cpuid;
+    // SAFETY: CPUID exists on every 64-bit Intel/AMD processor.
+    unsafe {
+        if __cpuid(0x8000_0000).eax < 0x8000_0004 {
+            return "unknown";
+        }
+        for (i, leaf) in (0x8000_0002u32..=0x8000_0004).enumerate() {
+            let r = __cpuid(leaf);
+            for (j, reg) in [r.eax, r.ebx, r.ecx, r.edx].into_iter().enumerate() {
+                buf[i * 16 + j * 4..i * 16 + j * 4 + 4].copy_from_slice(&reg.to_le_bytes());
+            }
+        }
+    }
+    core::str::from_utf8(buf).unwrap_or("unknown").trim_matches(|c: char| c == '\0' || c == ' ')
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+fn cpu_name(_: &mut [u8; 48]) -> &str {
+    "ARM64 processor"
+}
+
 const HELP: &[(&str, &str)] = &[
     ("help", "list commands"),
     ("about", "about this system"),
@@ -18,6 +43,8 @@ const HELP: &[(&str, &str)] = &[
     ("time", "show date and time"),
     ("mem", "show memory"),
     ("color", "text colour, e.g. color 00ff00"),
+    ("sysinfo", "summary of this system"),
+    ("cpu", "name of the processor"),
     ("reboot", "restart the computer"),
     ("shutdown", "turn the computer off"),
 ];
@@ -47,15 +74,42 @@ fn execute(out: &mut Console, cfg: &Config, m: &Machine, line: &str) {
     if cmd.is_empty() {
         return;
     }
+    if let Some(text) = cfg.custom(cmd) {
+        for l in text.split("\\n") {
+            let _ = writeln!(out, "{l}");
+        }
+        return;
+    }
     if !enabled(cfg, cmd) {
         let _ = writeln!(out, "Unknown command: {cmd}. Type help.");
         return;
     }
     let _ = match cmd {
-        "help" => HELP
-            .iter()
-            .filter(|(n, _)| enabled(cfg, n))
-            .try_for_each(|(n, d)| writeln!(out, "  {n:<10}{d}")),
+        "help" => {
+            let r = HELP.iter().filter(|(n, _)| enabled(cfg, n)).try_for_each(|(n, d)| writeln!(out, "  {n:<10}{d}"));
+            for n in cfg.customs() {
+                let _ = writeln!(out, "  {n:<10}(custom)");
+            }
+            r
+        }
+        "sysinfo" => {
+            let mut b = [0u8; 48];
+            let (w, h) = out.screen.as_ref().map_or((0, 0), |s| (s.w, s.h));
+            writeln!(
+                out,
+                "System:   {}\nKernel:   OSKit {} ({})\nProcessor: {}\nMemory:   {} MiB\nScreen:   {w}x{h}\nMode:     {}",
+                cfg.str("title", "My OS"),
+                env!("CARGO_PKG_VERSION"),
+                if cfg!(target_arch = "x86_64") { "x86_64" } else { "ARM64" },
+                cpu_name(&mut b),
+                m.usable_mib,
+                if out.standalone { "standalone" } else { "compatible" },
+            )
+        }
+        "cpu" => {
+            let mut b = [0u8; 48];
+            writeln!(out, "{}", cpu_name(&mut b))
+        }
         "about" => writeln!(
             out,
             "{} - built with OSKit. Kernel {} ({}), {} mode.",
@@ -103,9 +157,10 @@ fn execute(out: &mut Console, cfg: &Config, m: &Machine, line: &str) {
     };
 }
 
-pub fn run(out: &mut Console, cfg: &Config, m: &Machine) -> ! {
+/// `extra` is the chosen boot menu entry's commands.
+pub fn run(out: &mut Console, cfg: &Config, m: &Machine, extra: &str) -> ! {
     let _ = writeln!(out, "{}\n", cfg.str("welcome", "Welcome! Type help."));
-    for line in cfg.str("autorun", "").split(';') {
+    for line in cfg.str("autorun", "").split(';').chain(extra.split(';')) {
         execute(out, cfg, m, line);
     }
     let prompt = cfg.str("prompt", "> ");

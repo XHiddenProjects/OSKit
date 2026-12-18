@@ -12,6 +12,13 @@ impl Config {
     pub fn get(&self, key: &str) -> Option<&'static str> {
         self.0.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
     }
+    /// Commands invented in the builder: lines `cmd.NAME=text`.
+    pub fn custom(&self, name: &str) -> Option<&'static str> {
+        self.0.iter().find_map(|(k, v)| (k.strip_prefix("cmd")?.strip_prefix('.')? == name).then_some(*v))
+    }
+    pub fn customs(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.0.iter().filter_map(|(k, _)| k.strip_prefix("cmd")?.strip_prefix('.'))
+    }
     pub fn str(&self, key: &str, default: &'static str) -> &'static str {
         self.get(key).unwrap_or(default)
     }

@@ -3,6 +3,28 @@
 All notable changes to OSKit are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.1.0] - 2026-12-18
+
+### Fixed
+- The test machine no longer stops with "combined size of system firmware exceeds 8388608 bytes" on Windows and macOS. The matching firmware variable file (`OVMF_VARS`, `AAVMF_VARS`, `edk2-i386-vars` and `edk2-arm-vars`) is now found for every QEMU layout instead of creating a blank 64 MB one. If none is found, OSKit now says so in plain words.
+- The memory control now offers exact steps, so 4096 MB (4 GB) can be picked. The old slider gave odd values such as 4098 MB.
+
+### Added
+- Boot menu: a menu after the boot screen with up to 9 entries, a default entry and a countdown. Each entry adds kernel parameters (Linux) or commands (own kernel). New "Boot menu" page with suggested entries.
+- Boot screen designer: title size, a fade between two background colours and a footer line.
+- Own kernel: text size, your own commands that print text, and the `sysinfo` and `cpu` commands.
+- Linux settings: command prompt, time zone, environment variables, extra files placed inside the system, message detail, crash restart time, ACPI switch, memory limit and screen size.
+- Test machine: network card on or off, an extra persistent disk, hardware acceleration on or off.
+- Build options: boot partition size and disk name.
+- Advanced page with a recipe text editor (view, edit, apply with checks).
+
+### Changed
+- The interface has a new dark design: numbered steps in the sidebar, grouped settings in cards, clearer buttons and notices.
+- Memory is chosen from steps (256 MB to 16 GB) with an exact field and +/- 256 MB buttons.
+
+### Security
+- New recipe fields (extra files, environment, custom commands, menu entries) are validated and size-limited, and `SECURITY.md` explains that a shared recipe is content and code from its author.
+
 ## [0.0.4] - 2026-12-18
 
 ### Added

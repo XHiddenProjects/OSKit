@@ -8,6 +8,9 @@ use uefi::boot;
 pub fn show(screen: &mut Screen, cfg: &Config, logo: Option<Vec<u8>>) {
     screen.bg = cfg.color("bg", 0x101828);
     screen.clear();
+    if cfg.num("gradient", 0) == 1 {
+        gradient(screen, screen.bg, cfg.color("bg2", 0x28468c));
+    }
     let fg = cfg.color("fg", 0xffffff);
     let accent = cfg.color("accent", 0x4f9cff);
     let mid = screen.h / 2;
@@ -26,8 +29,10 @@ pub fn show(screen: &mut Screen, cfg: &Config, logo: Option<Vec<u8>>) {
         }
     }
 
-    screen.centered(cfg.str("title", "My OS"), mid, 3, fg);
+    let scale = cfg.num("title_scale", 3).clamp(1, 5) as usize;
+    screen.centered(cfg.str("title", "My OS"), mid.saturating_sub(scale * 8), scale, fg);
     screen.centered(cfg.str("subtitle", ""), mid + 64, 1, fg);
+    screen.centered(cfg.str("footer", ""), screen.h.saturating_sub(40), 1, fg);
 
     let millis = cfg.num("seconds", 2).min(30) * 1000;
     let style = cfg.str("progress", "bar");
@@ -46,5 +51,14 @@ pub fn show(screen: &mut Screen, cfg: &Config, logo: Option<Vec<u8>>) {
             _ => {}
         }
         boot::stall(Duration::from_millis(millis / STEPS as u64));
+    }
+}
+
+/// Fades the screen from `top` to `bottom`, one line at a time.
+pub fn gradient(screen: &mut Screen, top: u32, bottom: u32) {
+    let ch = |c: u32, shift: u32| ((c >> shift) & 0xff) as i64;
+    for y in 0..screen.h {
+        let mix = |shift: u32| (ch(top, shift) + (ch(bottom, shift) - ch(top, shift)) * y as i64 / screen.h.max(1) as i64) as u32;
+        screen.rect(0, y, screen.w, 1, mix(16) << 16 | mix(8) << 8 | mix(0));
     }
 }

@@ -8,6 +8,7 @@ mod config;
 mod console;
 mod hw;
 mod linux;
+mod menu;
 mod screen;
 mod shell;
 mod splash;
@@ -62,8 +63,11 @@ fn main() -> Status {
         splash::show(s, &cfg, read_file("\\oskit\\logo.raw"));
     }
 
+    // The boot menu comes after the boot screen.
+    let chosen = menu::choose(&mut out, &cfg);
+
     if linux {
-        if let Err(e) = linux::boot_linux(cfg.str("cmdline", "")) {
+        if let Err(e) = linux::boot_linux(cfg.str("cmdline", ""), chosen) {
             out.log("OSKIT_ERROR could not start Linux (is Secure Boot turned off?)");
             out.log(alloc::format!("{:?}", e.status()).as_str());
             boot::stall(core::time::Duration::from_secs(30));
@@ -77,6 +81,7 @@ fn main() -> Status {
     if let Some(s) = out.screen.as_mut() {
         s.fg = cfg.color("fg", 0xffffff);
         s.bg = cfg.color("bg", 0x101828);
+        s.scale = cfg.num("text_scale", 1).clamp(1, 3) as usize;
         s.clear();
     }
 
@@ -94,5 +99,5 @@ fn main() -> Status {
         boot::memory_map(MemoryType::LOADER_DATA).map(|m| usable(&m)).unwrap_or(0)
     };
 
-    shell::run(&mut out, &cfg, &shell::Machine { usable_mib })
+    shell::run(&mut out, &cfg, &shell::Machine { usable_mib }, chosen)
 }

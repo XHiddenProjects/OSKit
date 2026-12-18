@@ -64,6 +64,31 @@ pub fn find_firmware(arch: Arch, qemu: &Path) -> Option<PathBuf> {
     dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
 }
 
+/// Names a firmware file's writable "variables" partner can have.
+/// Ubuntu: OVMF_CODE_4M.fd + OVMF_VARS_4M.fd. QEMU for Windows and macOS:
+/// edk2-x86_64-code.fd + edk2-i386-vars.fd, edk2-aarch64-code.fd + edk2-arm-vars.fd.
+fn vars_names(code: &str) -> Vec<String> {
+    let mut v = Vec::new();
+    for (from, to) in [("CODE", "VARS"), ("code", "vars")] {
+        if code.contains(from) {
+            v.push(code.replace(from, to));
+        }
+    }
+    match code {
+        "edk2-x86_64-code.fd" => v.push("edk2-i386-vars.fd".into()),
+        "edk2-aarch64-code.fd" => v.push("edk2-arm-vars.fd".into()),
+        _ => {}
+    }
+    v
+}
+
+/// The template the machine's firmware settings file is copied from.
+pub fn find_vars(fw: &Path) -> Option<PathBuf> {
+    let name = fw.file_name()?.to_string_lossy().into_owned();
+    let dir = fw.parent()?;
+    vars_names(&name).into_iter().map(|n| dir.join(n)).find(|p| p.is_file() && p != fw)
+}
+
 pub struct Checks {
     pub qemu: Option<PathBuf>,
     pub qemu_img: Option<PathBuf>,
@@ -87,6 +112,18 @@ pub struct Options {
     pub qmp_port: Option<u16>,
     /// Extra bootable ISO, for the "existing OS" mode.
     pub cdrom: Option<PathBuf>,
+    /// Give the machine a network card (reaches the internet through your computer).
+    pub network: bool,
+    /// Use the processor's virtualization (KVM, HVF, WHPX) when the chip types match.
+    pub acceleration: bool,
+    /// A second, empty disk (see `Session::extra_disk`).
+    pub extra_disk: Option<PathBuf>,
+}
+
+impl Options {
+    pub fn new(arch: Arch, memory_mb: u32, cpus: u8, log: PathBuf) -> Options {
+        Options { arch, memory_mb, cpus, headless: false, log, qmp_port: None, cdrom: None, network: true, acceleration: true, extra_disk: None }
+    }
 }
 
 pub struct Vm {
@@ -106,18 +143,22 @@ impl Vm {
         let c = check(o.arch);
         let qemu = c.qemu.with_context(|| format!("QEMU is not installed. {}", qemu_install_hint()))?;
         let fw = c.firmware.context("The virtual machine's start-up firmware (OVMF/AAVMF) was not found. Install the QEMU package that includes it.")?;
-        // The firmware keeps settings in a writable file; give each run its own.
+        // The firmware keeps settings in a writable file; give each run its own copy of
+        // the matching template. (A wrongly sized file makes QEMU refuse to start, with
+        // "combined size of system firmware exceeds 8388608 bytes".)
         let vars = work.join("firmware-vars.fd");
-        let vars_src = fw.with_file_name(
-            fw.file_name().unwrap().to_string_lossy().replace("CODE", "VARS"),
-        );
-        if vars_src.is_file() && vars_src != fw {
-            std::fs::copy(&vars_src, &vars)?;
-        } else {
-            std::fs::write(&vars, vec![0u8; 64 << 20])?;
+        let single_file_firmware = !fw.file_name().is_some_and(|n| n.to_string_lossy().contains("CODE") || n.to_string_lossy().contains("code"));
+        match find_vars(&fw) {
+            Some(template) => {
+                std::fs::copy(&template, &vars)?;
+            }
+            // ARM64 firmware and its settings are both 64 MB, so a blank one is valid there.
+            None if o.arch == Arch::Aarch64 => std::fs::write(&vars, vec![0u8; 64 << 20])?,
+            None if single_file_firmware => {}
+            None => bail!("The firmware settings file that belongs to {} was not found next to it. Reinstall QEMU so both files are present.", fw.display()),
         }
         let mut a: Vec<String> = vec!["-m".into(), o.memory_mb.to_string(), "-smp".into(), o.cpus.to_string(), "-nodefaults".into()];
-        let accel = if host_matches(o.arch) {
+        let accel = if o.acceleration && host_matches(o.arch) {
             if cfg!(target_os = "linux") { "kvm:tcg" } else if cfg!(target_os = "macos") { "hvf:tcg" } else { "whpx:tcg" }
         } else {
             "tcg"
@@ -132,8 +173,13 @@ impl Vm {
         }
         // On Intel/AMD the virtual keyboard is a classic PS/2 one, like most real PCs
         // offer, so the standalone kernel (which has no USB driver) can read it too.
-        a.extend(["-drive".into(), format!("if=pflash,format=raw,unit=0,readonly=on,file={}", q(&fw))]);
-        a.extend(["-drive".into(), format!("if=pflash,format=raw,unit=1,file={}", q(&vars))]);
+        if vars.is_file() {
+            a.extend(["-drive".into(), format!("if=pflash,format=raw,unit=0,readonly=on,file={}", q(&fw))]);
+            a.extend(["-drive".into(), format!("if=pflash,format=raw,unit=1,file={}", q(&vars))]);
+        } else {
+            // A single combined firmware file (OVMF.fd).
+            a.extend(["-bios".into(), fw.display().to_string()]);
+        }
         if let Some(d) = disk {
             a.extend(["-drive".into(), format!("if=virtio,format=qcow2,file={}", q(d))]);
         }
@@ -141,7 +187,12 @@ impl Vm {
             a.extend(["-drive".into(), format!("if=none,id=cd,media=cdrom,readonly=on,file={}", q(iso))]);
             a.extend(["-device", "virtio-scsi-pci,id=scsi", "-device", "scsi-cd,drive=cd,bootindex=0"].map(String::from));
         }
-        a.extend(["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"].map(String::from));
+        if o.network {
+            a.extend(["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"].map(String::from));
+        }
+        if let Some(extra) = &o.extra_disk {
+            a.extend(["-drive".into(), format!("if=virtio,format=qcow2,file={}", q(extra))]);
+        }
         a.extend(["-serial".into(), format!("file:{}", q(&o.log))]);
         a.extend(["-display".into(), if o.headless { "none".into() } else { default_display().into() }]);
         if let Some(p) = o.qmp_port {
@@ -214,6 +265,12 @@ impl Vm {
     /// Saves what the virtual screen shows as a PPM picture.
     pub fn screenshot(&self, path: &Path) -> Result<()> {
         self.qmp("screendump", serde_json::json!({"filename": path.to_string_lossy()}))?;
+        Ok(())
+    }
+
+    /// Presses one key by its QEMU name, for example "ret", "down" or "esc".
+    pub fn send_key(&self, name: &str) -> Result<()> {
+        self.qmp("send-key", serde_json::json!({"keys": [{"type": "qcode", "data": name}]}))?;
         Ok(())
     }
 
@@ -291,6 +348,22 @@ impl Session {
         Ok(())
     }
 
+    /// An empty disk of `gb` gigabytes that stays between runs (created on first use).
+    pub fn extra_disk(&self, gb: u32) -> Result<Option<PathBuf>> {
+        if gb == 0 {
+            return Ok(None);
+        }
+        let path = self.dir.join(format!("extra-{gb}gb.qcow2"));
+        if !path.exists() {
+            let img = find_tool("qemu-img").context("qemu-img was not found.")?;
+            let out = Command::new(img).args(["create", "-q", "-f", "qcow2"]).arg(&path).arg(format!("{gb}G")).output()?;
+            if !out.status.success() {
+                bail!("Could not create the extra disk: {}", String::from_utf8_lossy(&out.stderr));
+            }
+        }
+        Ok(Some(path))
+    }
+
     pub fn snapshots(&self) -> Vec<String> {
         let mut v: Vec<String> = std::fs::read_dir(self.dir.join("snapshots")).into_iter().flatten().flatten()
             .filter_map(|e| e.path().file_stem().map(|s| s.to_string_lossy().into_owned())).collect();
@@ -303,5 +376,41 @@ impl Session {
             bail!("Snapshot names may only use letters, numbers, spaces and dashes.");
         }
         Ok(self.dir.join("snapshots").join(format!("{name}.qcow2")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("oskit-vm-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn finds_the_settings_file_for_qemu_windows_and_macos_names() {
+        // The layout of QEMU for Windows: this is the case that produced
+        // "combined size of system firmware exceeds 8388608 bytes".
+        let d = temp("win");
+        for f in ["edk2-x86_64-code.fd", "edk2-i386-vars.fd", "edk2-aarch64-code.fd", "edk2-arm-vars.fd"] {
+            std::fs::write(d.join(f), b"x").unwrap();
+        }
+        assert_eq!(find_vars(&d.join("edk2-x86_64-code.fd")), Some(d.join("edk2-i386-vars.fd")));
+        assert_eq!(find_vars(&d.join("edk2-aarch64-code.fd")), Some(d.join("edk2-arm-vars.fd")));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn finds_the_settings_file_for_linux_names() {
+        let d = temp("linux");
+        for f in ["OVMF_CODE_4M.fd", "OVMF_VARS_4M.fd", "AAVMF_CODE.fd", "AAVMF_VARS.fd", "OVMF.fd"] {
+            std::fs::write(d.join(f), b"x").unwrap();
+        }
+        assert_eq!(find_vars(&d.join("OVMF_CODE_4M.fd")), Some(d.join("OVMF_VARS_4M.fd")));
+        assert_eq!(find_vars(&d.join("AAVMF_CODE.fd")), Some(d.join("AAVMF_VARS.fd")));
+        assert_eq!(find_vars(&d.join("OVMF.fd")), None); // one combined file: no partner
+        std::fs::remove_dir_all(d).unwrap();
     }
 }
