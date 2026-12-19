@@ -1,5 +1,5 @@
 ; Windows setup program (.exe). Build:
-;   ISCC.exe /DVersion=0.1.0 /DSourceDir=<folder with oskit.exe and base\> /DOutDir=<output folder> /DIconFile=<oskit.ico> oskit.iss
+;   ISCC.exe /DVersion=0.2.0 /DSourceDir=<folder with oskit.exe and base\> /DOutDir=<output folder> /DIconFile=<oskit.ico> oskit.iss
 #ifndef Version
   #define Version "0.0.0"
 #endif

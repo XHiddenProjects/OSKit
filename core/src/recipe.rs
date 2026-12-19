@@ -2,6 +2,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
+use crate::toolchain::Target;
 use std::path::{Path, PathBuf};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,6 +32,102 @@ impl Arch {
         match self {
             Arch::X86_64 => "Intel / AMD (most PCs)",
             Arch::Aarch64 => "ARM64",
+        }
+    }
+}
+
+/// Programming languages for your own programs.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Lang {
+    #[default]
+    C,
+    Cpp,
+    Rust,
+    Zig,
+    Go,
+    /// The OSKit language: one program that becomes C, C++, Rust, Go or Zig.
+    Osl,
+    /// A finished file made elsewhere, in any language that can make the right kind of program.
+    Prebuilt,
+}
+
+impl Lang {
+    pub const ALL: [Lang; 7] = [Lang::Osl, Lang::C, Lang::Cpp, Lang::Rust, Lang::Go, Lang::Zig, Lang::Prebuilt];
+}
+
+/// A program of your own that is placed inside a Linux system (in /bin).
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Program {
+    pub name: String,
+    pub lang: Lang,
+    pub source: String,
+    /// The finished program (base64) when `lang` is `Prebuilt`.
+    pub binary: String,
+}
+
+/// Your own kernel or boot-time program in any language, started by the boot program
+/// after the boot screen, menu and password. When it returns, OSKit's command line follows.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct CustomKernel {
+    pub enabled: bool,
+    pub lang: Lang,
+    pub source: String,
+    /// The finished UEFI program (base64) when `lang` is `Prebuilt`.
+    pub binary: String,
+}
+
+/// Which kind of existing operating system an installer file belongs to.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum OsFamily {
+    #[default]
+    Linux,
+    Windows,
+    Macos,
+    Android,
+    Other,
+}
+
+impl OsFamily {
+    pub const ALL: [OsFamily; 5] = [OsFamily::Linux, OsFamily::Windows, OsFamily::Macos, OsFamily::Android, OsFamily::Other];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            OsFamily::Linux => "Linux (Ubuntu, Debian, Fedora, Mint, ...)",
+            OsFamily::Windows => "Windows",
+            OsFamily::Macos => "macOS",
+            OsFamily::Android => "Android / mobile",
+            OsFamily::Other => "Another operating system (BSD, ReactOS, Haiku, ...)",
+        }
+    }
+
+    /// Memory, processors and disk size that suit the system.
+    pub fn suggested(self) -> (u32, u8, u32) {
+        match self {
+            OsFamily::Linux => (4096, 2, 32),
+            OsFamily::Windows => (4096, 4, 64),
+            OsFamily::Macos => (8192, 4, 64),
+            OsFamily::Android => (4096, 4, 32),
+            OsFamily::Other => (2048, 2, 16),
+        }
+    }
+
+    /// Needs devices every installer already knows (SATA/NVMe, Intel network card).
+    pub fn compatible_devices(self) -> bool {
+        !matches!(self, OsFamily::Linux | OsFamily::Android)
+    }
+
+    /// Plain-language advice shown next to the choice.
+    pub fn advice(self) -> &'static str {
+        match self {
+            OsFamily::Linux => "Download an installer (ISO) from the distribution's website, for example ubuntu.com or debian.org. Pick the one that matches the computer type chosen on the Basics page.",
+            OsFamily::Windows => "Download a Windows ISO from microsoft.com and use your own licence. Windows 11 asks for a security chip (TPM) and Secure Boot: on the \"This PC can't run Windows 11\" screen press Shift+F10, run regedit and add the BypassTPMCheck, BypassSecureBootCheck and BypassRAMCheck values under HKLM\\SYSTEM\\Setup\\LabConfig (DWORD 1), or use Windows 10. For ARM64 use Microsoft's ARM64 ISO.",
+            OsFamily::Macos => "Apple only allows macOS on Apple hardware, and does not offer an installer that starts in a standard virtual machine. OSKit never downloads or includes Apple software. If you have your own bootable macOS image on a Mac, you can try it here, but it often needs extra setup that OSKit does not do.",
+            OsFamily::Android => "Use an Android installer for PCs, such as Android-x86 or Bliss OS (Intel / AMD), or an ARM64 Android image. Phone-only images cannot be copied to a phone with OSKit: phones need their maker's own tools, and unlocking a phone can void its warranty.",
+            OsFamily::Other => "Any installer that starts on a standard PC (UEFI) works: FreeBSD, OpenBSD, ReactOS, Haiku and many more.",
         }
     }
 }
@@ -139,7 +236,10 @@ impl Default for LinuxSettings {
     }
 }
 
-pub const KERNEL_COMMANDS: &[&str] = &["about", "clear", "echo", "calc", "time", "mem", "color", "sysinfo", "cpu"];
+pub const KERNEL_COMMANDS: &[&str] = &["about", "clear", "echo", "calc", "time", "date", "uptime", "mem", "color", "sysinfo", "cpu", "lspci", "ls", "cat", "write", "append", "rm", "hexdump"];
+
+/// Commands that are always there (they cannot be switched off).
+pub const ALWAYS_COMMANDS: &[&str] = &["help", "reboot", "shutdown", "copy", "paste", "set", "unset", "alias", "history", "source"];
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
@@ -155,13 +255,87 @@ pub struct KernelSettings {
     pub text_scale: u8,
     /// Commands you invent: typing the name prints the text.
     pub custom_commands: Vec<CustomCommand>,
+    /// Show a desktop with windows and your own apps instead of a bare command line.
+    pub desktop: bool,
+    /// Apps on the desktop that open a window with your text.
+    pub desktop_apps: Vec<DesktopApp>,
+    /// Colours and layout of the desktop.
+    pub desktop_theme: DesktopTheme,
+    /// Files that already exist in the kernel's memory disk when it starts.
+    pub files: Vec<KernelFile>,
+    /// Your own code instead of (or before) the OSKit command line.
+    pub custom: CustomKernel,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct DesktopApp {
+    pub name: String,
+    pub text: String,
+    /// A kernel command to run when the app opens (shown instead of the text when set).
+    pub command: String,
+}
+
+/// Look and layout of the kernel's desktop.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct DesktopTheme {
+    pub wallpaper: [u8; 3],
+    pub wallpaper2: [u8; 3],
+    pub gradient: bool,
+    pub text: [u8; 3],
+    pub accent: [u8; 3],
+    pub taskbar: [u8; 3],
+    pub window: [u8; 3],
+    /// Text at the left of the taskbar (empty = the system name).
+    pub label: String,
+    pub clock: bool,
+    pub hint: bool,
+    pub taskbar_top: bool,
+    /// 1 small, 2 normal, 3 large.
+    pub icon_size: u8,
+    pub terminal: bool,
+    pub system_info: bool,
+    pub about: bool,
+}
+
+impl Default for DesktopTheme {
+    fn default() -> Self {
+        DesktopTheme {
+            wallpaper: [16, 24, 40],
+            wallpaper2: [40, 70, 140],
+            gradient: true,
+            text: [255, 255, 255],
+            accent: [79, 156, 255],
+            taskbar: [11, 18, 32],
+            window: [15, 23, 38],
+            label: String::new(),
+            clock: true,
+            hint: true,
+            taskbar_top: false,
+            icon_size: 2,
+            terminal: true,
+            system_info: true,
+            about: true,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct KernelFile {
+    pub name: String,
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct CustomCommand {
     pub name: String,
+    /// Plain text printed when the command runs (used when `script` is empty).
     pub output: String,
+    /// OSKit Script code. The builder compiles it into the kernel's own program format.
+    pub script: String,
 }
 
 impl Default for KernelSettings {
@@ -174,6 +348,11 @@ impl Default for KernelSettings {
             standalone: false,
             text_scale: 1,
             custom_commands: Vec::new(),
+            desktop: false,
+            desktop_apps: Vec::new(),
+            desktop_theme: DesktopTheme::default(),
+            files: Vec::new(),
+            custom: CustomKernel::default(),
         }
     }
 }
@@ -189,11 +368,13 @@ pub struct VmSettings {
     pub extra_disk_gb: u32,
     /// Use the processor's virtualization when the chip types match (much faster).
     pub acceleration: bool,
+    /// Size of the empty disk an existing OS is installed onto.
+    pub disk_gb: u32,
 }
 
 impl Default for VmSettings {
     fn default() -> Self {
-        VmSettings { memory_mb: 2048, cpus: 2, network: true, extra_disk_gb: 0, acceleration: true }
+        VmSettings { memory_mb: 2048, cpus: 2, network: true, extra_disk_gb: 0, acceleration: true, disk_gb: 16 }
     }
 }
 
@@ -253,6 +434,49 @@ impl BootMenu {
     }
 }
 
+/// Protection for the system you build.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct SecuritySettings {
+    /// Ask for a password before anyone can use the system.
+    pub password_required: bool,
+    /// Random text mixed into the password before it is scrambled (hex, set by the app).
+    pub salt: String,
+    /// The scrambled password (hex). The password itself is never stored.
+    pub hash: String,
+    /// Wrong tries before the system makes people wait.
+    pub max_attempts: u8,
+    /// Seconds people must wait after too many wrong tries.
+    pub lock_seconds: u8,
+    /// Ask for the password to choose any boot menu entry other than the default.
+    pub lock_menu: bool,
+    /// Linux: turn on the kernel's extra memory and attack protections.
+    pub hardened_kernel: bool,
+    /// Linux: restrict what normal programs can see and do (kernel pointers, ptrace, BPF, SysRq...).
+    pub hardened_settings: bool,
+    /// Linux: remove tools such as wget, dd, mount and fdisk once the system has started.
+    pub limit_tools: bool,
+    /// Linux: allow a shell on the serial port (turn off for real computers you hand to others).
+    pub serial_shell: bool,
+}
+
+impl Default for SecuritySettings {
+    fn default() -> Self {
+        SecuritySettings {
+            password_required: false,
+            salt: String::new(),
+            hash: String::new(),
+            max_attempts: 3,
+            lock_seconds: 10,
+            lock_menu: false,
+            hardened_kernel: false,
+            hardened_settings: false,
+            limit_tools: false,
+            serial_shell: true,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Recipe {
@@ -266,6 +490,11 @@ pub struct Recipe {
     pub vm: VmSettings,
     pub menu: BootMenu,
     pub build: BuildSettings,
+    pub security: SecuritySettings,
+    /// For an existing OS: what it is, which decides the virtual machine's devices.
+    pub os_family: OsFamily,
+    /// Programs of your own for a Linux system, in any language.
+    pub programs: Vec<Program>,
 }
 
 impl Default for Recipe {
@@ -281,11 +510,14 @@ impl Default for Recipe {
             vm: VmSettings::default(),
             menu: BootMenu::default(),
             build: BuildSettings::default(),
+            security: SecuritySettings::default(),
+            os_family: OsFamily::default(),
+            programs: Vec::new(),
         }
     }
 }
 
-const MAX_RECIPE_BYTES: u64 = 4 << 20;
+const MAX_RECIPE_BYTES: u64 = 40 << 20;
 
 impl Recipe {
     /// File-name-safe version of the OS name.
@@ -297,6 +529,17 @@ impl Recipe {
             .collect();
         let s = s.trim_matches('-');
         if s.is_empty() { "my-os".into() } else { s.chars().take(40).collect() }
+    }
+
+    /// Stores the scrambled form of a new password with a fresh random salt.
+    pub fn set_password(&mut self, password: &str) -> Result<()> {
+        ensure!(password.chars().count() >= 8, "Use at least 8 characters for the password.");
+        ensure!(password.len() <= 128 && !password.chars().any(char::is_control), "The password may be up to 128 characters and cannot contain control characters.");
+        let salt = crate::security::new_salt();
+        self.security.hash = crate::security::hash_password(&salt, password);
+        self.security.salt = salt;
+        self.security.password_required = true;
+        Ok(())
     }
 
     /// Checks with messages meant for non-developers.
@@ -319,12 +562,70 @@ impl Recipe {
             ensure!(self.menu.default_entry < self.menu.entries.len(), "The default boot menu entry does not exist.");
             ensure!(self.menu.entries.iter().all(|e| !e.name.trim().is_empty()), "Every boot menu entry needs a name.");
         }
+        let sec = &self.security;
+        ensure!(sec.max_attempts >= 1 && sec.max_attempts <= 10, "Wrong tries before waiting must be 1 to 10.");
+        ensure!(sec.lock_seconds <= 120, "The waiting time can be at most 120 seconds.");
+        let is_hex = |t: &str, n: usize| t.len() == n && t.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if sec.password_required || sec.lock_menu {
+            ensure!(is_hex(&sec.salt, 32) && is_hex(&sec.hash, 64), "Set a password on the Security page first.");
+        }
+        ensure!(self.vm.disk_gb >= 1 && self.vm.disk_gb <= 2048, "The virtual disk must be 1 to 2048 GB.");
+        ensure!(self.kernel.desktop_apps.len() <= 12, "The desktop can have at most 12 apps.");
+        ensure!(self.kernel.files.len() <= 12, "The kernel can start with at most 12 files.");
+        for f in &self.kernel.files {
+            ensure!(
+                !f.name.is_empty() && f.name.len() <= 16 && f.name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')),
+                "The file name \"{}\" is not allowed. Use 1 to 16 letters, numbers, . _ or -.",
+                f.name
+            );
+            ensure!(self.kernel.files.iter().filter(|o| o.name == f.name).count() == 1, "Two kernel files are called \"{}\".", f.name);
+            ensure!(f.text.len() <= 500 && f.text.is_ascii(), "The text of the file \"{}\" must be plain English letters and at most 500 characters.", f.name);
+        }
+        ensure!((1..=3).contains(&self.kernel.desktop_theme.icon_size), "The desktop icon size must be 1, 2 or 3.");
+        ensure!(self.kernel.desktop_theme.label.chars().count() <= 24 && !self.kernel.desktop_theme.label.contains(['\n', '\r']), "The taskbar text can be at most 24 characters on one line.");
+        for a in &self.kernel.desktop_apps {
+            ensure!(!a.name.trim().is_empty() && a.name.chars().count() <= 16 && !a.name.contains(['\n', '\r']), "Every desktop app needs a short name (up to 16 characters, one line).");
+            ensure!(a.text.len() <= 2000, "A desktop app's text can be at most 2000 characters.");
+            ensure!(a.command.len() <= 100 && !a.command.contains(['\n', '\r']), "A desktop app's command must be one line of at most 100 characters.");
+        }
+        if self.kernel.desktop {
+            ensure!(!self.kernel.standalone, "The desktop needs the computer's firmware. Turn off standalone mode.");
+        }
+        ensure!(self.programs.len() <= 16, "At most 16 programs can be added.");
+        for p in &self.programs {
+            ensure!(
+                !p.name.is_empty() && p.name.len() <= 32 && p.name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) && !p.name.starts_with('.'),
+                "The program name \"{}\" is not allowed. Use 1 to 32 letters, numbers, - _ or . (no spaces).",
+                p.name
+            );
+            ensure!(self.programs.iter().filter(|o| o.name == p.name).count() == 1, "Two programs are called \"{}\".", p.name);
+            ensure!(p.lang.supports(Target::Linux), "{} cannot make a Linux program here. Use a ready-made file.", p.lang.label());
+            check_code(p.lang, &p.source, &p.binary, &p.name)?;
+        }
+        let ck = &self.kernel.custom;
+        if ck.enabled {
+            ensure!(self.kind == Kind::Kernel, "Your own boot program only works with the own-kernel system type.");
+            ensure!(!self.kernel.standalone, "Your own boot program needs the firmware. Turn off standalone mode.");
+            ensure!(ck.lang.supports(Target::Uefi), "{} cannot make a boot program here. Use a ready-made file.", ck.lang.label());
+            check_code(ck.lang, &ck.source, &ck.binary, "your boot program")?;
+        }
         for c in &self.kernel.custom_commands {
             ensure!(
                 !c.name.is_empty() && c.name.len() <= 16 && c.name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'),
-                "A custom command name may only use letters, numbers, - and _ (up to 16)."
+                "The custom command name \"{}\" is not allowed. Use 1 to 16 letters, numbers, - or _ (no spaces).",
+                c.name
             );
-            ensure!(!KERNEL_COMMANDS.contains(&c.name.as_str()) && !["help", "reboot", "shutdown"].contains(&c.name.as_str()), "\"{}\" is already a built-in command.", c.name);
+            if !c.script.trim().is_empty() {
+                if let Err(e) = crate::script::compile(&c.script) {
+                    bail!("The code of the command \"{}\" has a problem. {e}", c.name);
+                }
+            }
+            ensure!(
+                self.kernel.custom_commands.iter().filter(|o| o.name == c.name).count() == 1,
+                "Two custom commands are called \"{}\".",
+                c.name
+            );
+            ensure!(!KERNEL_COMMANDS.contains(&c.name.as_str()) && !ALWAYS_COMMANDS.contains(&c.name.as_str()), "\"{}\" is already a built-in command.", c.name);
         }
         match self.kind {
             Kind::Iso => {
@@ -444,11 +745,28 @@ impl Recipe {
         iso.name = "Imported OS".into();
         iso.kind = Kind::Iso;
         iso.vm.memory_mb = 4096;
+        let mut desk = tiny.clone();
+        desk.name = "Desktop Kernel".into();
+        desk.boot.title = "Desktop Kernel".into();
+        desk.boot.gradient = true;
+        desk.kernel.desktop = true;
+        desk.kernel.desktop_apps = vec![DesktopApp { name: "Notes".into(), text: "This is a desktop app.\nEdit its name and text in OSKit.".into(), command: String::new() }];
+        let mut secure = base.clone();
+        secure.name = "Secure Linux".into();
+        secure.boot.title = "Secure Linux".into();
+        secure.linux.hostname = "secure".into();
+        secure.linux.welcome = "Authorised use only.".into();
+        secure.security.hardened_kernel = true;
+        secure.security.hardened_settings = true;
+        secure.security.limit_tools = true;
+        secure.security.serial_shell = false;
         vec![
             ("Mini Linux", "A small, fast, text-based Linux you can customize.", base),
             ("My own kernel", "A from-scratch OS with its own command line, written in Rust.", tiny),
             ("Rescue stick", "Linux preset for looking after a broken computer.", rescue),
-            ("Use an existing OS", "Test and copy to USB any installer file (ISO) you have.", iso),
+            ("Desktop kernel", "Your own kernel with a desktop, windows and apps (keyboard controlled).", desk),
+            ("Secure Linux", "Linux with password, hardened kernel and fewer tools. Set the password on the Security page.", secure),
+            ("Use an existing OS", "Windows, Linux, Android or another system from an installer file (ISO).", iso),
         ]
     }
 }
@@ -494,4 +812,28 @@ mod tests {
         assert!(Recipe::import(&p).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+fn check_code(lang: Lang, source: &str, binary: &str, what: &str) -> Result<()> {
+    if lang == Lang::Prebuilt {
+        let bytes = STANDARD.decode(binary.trim()).with_context(|| format!("The file for {what} is damaged."))?;
+        ensure!(!bytes.is_empty(), "No file was chosen for {what}.");
+        ensure!(bytes.len() <= crate::toolchain::MAX_BINARY, "The file for {what} is larger than {} MB.", crate::toolchain::MAX_BINARY >> 20);
+    } else {
+        ensure!(!source.trim().is_empty(), "There is no code for {what}.");
+        if lang == Lang::Osl {
+            crate::osl::parse(source).map_err(|e| anyhow::anyhow!("The code for {what} has a problem. {e}"))?;
+        }
+        ensure!(source.len() <= crate::toolchain::MAX_SOURCE, "The code for {what} is too long.");
+    }
+    Ok(())
+}
+
+/// Base64 helpers for ready-made program files stored inside a recipe.
+pub fn b64_encode(bytes: &[u8]) -> String {
+    STANDARD.encode(bytes)
+}
+
+pub fn b64_decode(text: &str) -> Result<Vec<u8>> {
+    Ok(STANDARD.decode(text.trim())?)
 }

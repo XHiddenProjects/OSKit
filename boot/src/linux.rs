@@ -46,3 +46,17 @@ pub fn boot_linux(cmdline: &str, extra: &str) -> uefi::Result {
     }
     boot::start_image(kernel)
 }
+
+/// Starts the person's own UEFI program (any language). `extra` is the chosen boot
+/// menu entry, passed to the program as its load options (UTF-16 text).
+pub fn start_custom(image: &[u8], extra: &str) -> uefi::Result {
+    let child = boot::load_image(boot::image_handle(), LoadImageSource::FromBuffer { buffer: image, file_path: None })?;
+    let mut options: Vec<u16> = extra.trim().encode_utf16().collect();
+    options.push(0);
+    {
+        let mut li = boot::open_protocol_exclusive::<LoadedImage>(child)?;
+        // SAFETY: `options` outlives the program, which runs inside `start_image` below.
+        unsafe { li.set_load_options(options.as_ptr().cast(), (options.len() * 2) as u32) };
+    }
+    boot::start_image(child)
+}

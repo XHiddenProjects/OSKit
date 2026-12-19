@@ -101,7 +101,7 @@ jobs:
             <key>CFBundleIconFile</key><string>oskit</string>
             <key>CFBundleIdentifier</key><string>dev.oskit.app</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleShortVersionString</key><string>0.2.0</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
@@ -204,7 +204,7 @@ jobs:
         run: |
           ver="$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)"
           # Reuse a release that already exists for this version, whether its tag is
-          # "v0.1.0" or "0.1.0", so a second copy is never created.
+          # "v0.2.0" or "0.2.0", so a second copy is never created.
           tag=""
           for c in "v$ver" "$ver"; do
             if gh release view "$c" >/dev/null 2>&1; then tag="$c"; break; fi

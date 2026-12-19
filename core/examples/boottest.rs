@@ -11,17 +11,89 @@ fn main() -> anyhow::Result<()> {
     r.linux.startup_script = "echo startup-script-ran".into();
     match a[2].as_str() {
         "linux" => {}
-        "kernel" => r.kind = Kind::Kernel,
+        "kernel" | "blink" => r.kind = Kind::Kernel,
         "menu" | "menutimeout" => {
             r.kind = Kind::Kernel;
             r.menu.enabled = true;
             r.menu.entries = oskit_core::recipe::BootMenu::suggested(Kind::Kernel);
             r.menu.seconds = if a[2] == "menu" { 120 } else { 3 };
             r.menu.default_entry = 2;
-            r.kernel.custom_commands = vec![oskit_core::recipe::CustomCommand { name: "hi".into(), output: "Hello from a custom command".into() }];
+            r.kernel.custom_commands = vec![oskit_core::recipe::CustomCommand { name: "hi".into(), output: "Hello from a custom command".into(), script: String::new() }];
             r.kernel.text_scale = 2;
             r.boot.gradient = true;
             r.boot.footer = "OSKit test build".into();
+        }
+        "script" => {
+            r.kind = Kind::Kernel;
+            r.kernel.standalone = true;
+            r.kernel.custom_commands = vec![oskit_core::recipe::CustomCommand {
+                name: "sum".into(),
+                output: String::new(),
+                script: "let t = 0\nfor i in 1..arg(1) + 1 { t += i }\nprint \"Sum is\", t".into(),
+            }];
+        }
+        "programs" => {
+            use oskit_core::recipe::{Lang, Program};
+            use oskit_core::toolchain::{starter, Target};
+            r.linux.startup_script = "{ hello-c; hello-go; hello-rs; hello-osl; echo programs-done; } > /dev/ttyS0 2>&1".into();
+            r.programs = [(Lang::C, "hello-c"), (Lang::Go, "hello-go"), (Lang::Rust, "hello-rs"), (Lang::Osl, "hello-osl")]
+                .iter()
+                .map(|(l, n)| Program { name: n.to_string(), lang: *l, source: starter(*l, Target::Linux).to_string(), binary: String::new() })
+                .collect();
+        }
+        "oslboot" => {
+            r.kind = Kind::Kernel;
+            r.kernel.custom.enabled = true;
+            r.kernel.custom.lang = oskit_core::recipe::Lang::Osl;
+            r.kernel.custom.source = oskit_core::osl::SAMPLE.replace("fn main() {", "fn main() {\n    write(\"Name? \")\n    let who = input()\n    print(\"Hi\", who)").to_string();
+        }
+        "custom" => {
+            r.kind = Kind::Kernel;
+            r.kernel.custom.enabled = true;
+            r.kernel.custom.lang = oskit_core::recipe::Lang::C;
+            r.kernel.custom.source = oskit_core::toolchain::starter(oskit_core::recipe::Lang::C, oskit_core::toolchain::Target::Uefi).to_string();
+        }
+        "login" => {
+            r.kind = Kind::Kernel;
+            r.set_password("test-pass-123")?;
+        }
+        "desktop" => {
+            r.kind = Kind::Kernel;
+            r.kernel.desktop = true;
+            r.boot.gradient = true;
+            r.kernel.desktop_apps = vec![oskit_core::recipe::DesktopApp { name: "Notes".into(), text: "Hello from a desktop app.\nSecond line.".into(), command: String::new() }];
+        }
+        "desk2" => {
+            use oskit_core::recipe::DesktopApp;
+            r.kind = Kind::Kernel;
+            r.kernel.desktop = true;
+            let t = &mut r.kernel.desktop_theme;
+            t.terminal = false;
+            t.taskbar_top = true;
+            t.icon_size = 3;
+            t.accent = [255, 140, 60];
+            t.wallpaper = [20, 10, 40];
+            t.wallpaper2 = [90, 30, 90];
+            t.label = "My Desk".into();
+            r.kernel.desktop_apps = vec![
+                DesktopApp { name: "Notes".into(), text: "note".into(), command: String::new() },
+                DesktopApp { name: "Sys".into(), text: String::new(), command: "sysinfo".into() },
+            ];
+        }
+        "advanced" => {
+            use oskit_core::recipe::KernelFile;
+            r.kind = Kind::Kernel;
+            r.kernel.standalone = true;
+            r.kernel.files = vec![
+                KernelFile { name: "README".into(), text: "preloaded-ok".into() },
+                KernelFile { name: "boot.sh".into(), text: "echo sourced-ok\nset Y=9".into() },
+            ];
+        }
+        "secure" => {
+            r.set_password("test-pass-123")?;
+            r.security.hardened_kernel = true;
+            r.security.hardened_settings = true;
+            r.security.limit_tools = true;
         }
         _ => {
             r.kind = Kind::Kernel;
@@ -31,14 +103,14 @@ fn main() -> anyhow::Result<()> {
     let dir = std::env::temp_dir().join(format!("oskit-bt-{}-{}", a[1], a[2]));
     std::fs::create_dir_all(&dir)?;
     let img = dir.join("os.img");
-    image_builder::build(&r, &img, &|s| eprintln!("build: {s}"))?;
+    image_builder::build_with(&r, &img, &|s| eprintln!("build: {s}"), true)?;
     let sess = vm::Session::new(&dir, &img)?;
     sess.reset()?;
     let mut o = vm::Options::new(arch, 1024, 2, dir.join("serial.log"));
     o.headless = true;
     o.qmp_port = Some(14000 + std::process::id() as u16 % 1000);
     let mut v = vm::Vm::start(Some(&sess.layer()), &dir, &o)?;
-    let want = if a[2] == "menu" { "OSKIT_MENU entry=1" } else if a[2] == "menutimeout" { "OSKIT_MENU entry=2" } else if r.kind == Kind::Linux { "BusyBox v1" } else if r.kernel.standalone { "OSKIT_STANDALONE" } else { "OSKIT_READY" };
+    let want = if a[2] == "programs" { "programs-done" } else if a[2] == "login" { "OSKIT_UNLOCKED" } else if a[2] == "desktop" { "OSKIT_APP Notes" } else if a[2] == "desk2" { "OSKIT_APP Sys" } else if a[2] == "secure" { "Password:" } else if a[2] == "menu" { "OSKIT_MENU entry=1" } else if a[2] == "menutimeout" { "OSKIT_MENU entry=2" } else if r.kind == Kind::Linux { "BusyBox v1" } else if r.kernel.standalone { "OSKIT_STANDALONE" } else { "OSKIT_READY" };
     let t = if arch == Arch::Aarch64 { 300 } else { 120 };
     std::thread::sleep(Duration::from_millis(500));
     eprintln!("qemu said: {}", v.error_text());
@@ -51,9 +123,130 @@ fn main() -> anyhow::Result<()> {
         std::thread::sleep(Duration::from_millis(300));
         v.send_key("ret")?;
     }
+    if a[2] == "blink" {
+        v.wait_for("OSKIT_READY", Duration::from_secs(60));
+        std::thread::sleep(Duration::from_secs(4));
+        let mut shots = Vec::new();
+        for i in 0..6 {
+            let p = dir.join(format!("blink{i}.ppm"));
+            v.screenshot(&p)?;
+            shots.push(std::fs::read(&p)?);
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let distinct = shots.iter().enumerate().filter(|(i, x)| !shots[..*i].contains(x)).count();
+        eprintln!("{}", if distinct >= 2 { format!("PASS: cursor blinks ({distinct} different frames)") } else { "FAIL: the screen never changed".to_string() });
+        std::process::exit(i32::from(distinct < 2));
+    }
+    if a[2] == "custom" || a[2] == "oslboot" {
+        let started = v.wait_for("OSKIT_CUSTOM_START", Duration::from_secs(90));
+        std::thread::sleep(Duration::from_secs(3));
+        if a[2] == "oslboot" {
+            v.send_text("bob\n")?;
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        if let Some(p) = a.get(3) {
+            v.screenshot(std::path::Path::new(p))?;
+        }
+        if a[2] == "custom" {
+            v.send_key("ret")?;
+        }
+        let returned = v.wait_for("OSKIT_CUSTOM_RETURNED", Duration::from_secs(30));
+        eprintln!("started: {started}, returned: {returned}");
+        eprintln!("{}", if started && returned { "PASS: own C program ran" } else { "FAIL: own program" });
+        std::process::exit(i32::from(!(started && returned)));
+    }
+    if a[2] == "script" {
+        v.wait_for("OSKIT_STANDALONE", Duration::from_secs(60));
+        std::thread::sleep(Duration::from_secs(4));
+        v.send_text("sum 5\n")?;
+        let a1 = v.wait_for("Sum is 15", Duration::from_secs(20));
+        // Copy and paste: type, cut with Ctrl+X, press Enter on the empty line, paste with Ctrl+V.
+        v.send_text("echo pasted-ok")?;
+        v.send_chord(&["ctrl", "x"])?;
+        std::thread::sleep(Duration::from_millis(300));
+        v.send_text("\n")?;
+        std::thread::sleep(Duration::from_millis(500));
+        v.send_chord(&["ctrl", "v"])?;
+        v.send_text("\n")?;
+        let a2 = v.wait_for("pasted-ok", Duration::from_secs(20));
+        eprintln!("script: {a1}, clipboard: {a2}");
+        eprintln!("--- serial log ---\n{}\n------------------", v.log_text());
+        if let Some(p) = a.get(3) {
+            v.screenshot(std::path::Path::new(p))?;
+        }
+        eprintln!("{}", if a1 && a2 { "PASS: script and clipboard" } else { "FAIL: script or clipboard" });
+        std::process::exit(if a1 && a2 { 0 } else { 1 });
+    }
+    if a[2] == "login" {
+        v.wait_for("OSKIT_READY", Duration::from_secs(60));
+        std::thread::sleep(Duration::from_secs(3));
+        v.send_text("wrong-password\n")?;
+        if !v.wait_for("OSKIT_WRONG_PASSWORD", Duration::from_secs(60)) {
+            eprintln!("FAIL: a wrong password was not refused");
+            std::process::exit(1);
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        v.send_text("test-pass-123\n")?;
+    }
+    if a[2] == "advanced" {
+        v.wait_for("OSKIT_STANDALONE", Duration::from_secs(60));
+        std::thread::sleep(Duration::from_secs(4));
+        let mut steps: Vec<(&str, &str)> = vec![
+            ("set X=7\n", ""),
+            ("echo val $X\n", "val 7"),
+            ("alias hi2=echo aliased\n", ""),
+            ("hi2 now\n", "aliased now"),
+            ("echo made $X > a.txt\n", "Saved a.txt"),
+            ("cat a.txt\n", "made 7"),
+            ("cat README\n", "preloaded-ok"),
+            ("source boot.sh\n", "sourced-ok"),
+            ("echo $Y\n", ""),
+            ("ls\n", "3 file(s)"),
+            ("lspci\n", "device(s)"),
+            ("hexdump a.txt\n", "6d 61 64 65"),
+        ];
+        let mut ok = true;
+        for (cmd, expect) in steps.drain(..) {
+            v.send_text(cmd)?;
+            let got = expect.is_empty() || v.wait_for(expect, Duration::from_secs(15));
+            std::thread::sleep(Duration::from_millis(400));
+            eprintln!("{} {:?}", if got { "ok  " } else { "FAIL" }, cmd);
+            ok &= got;
+        }
+        // Tab completion
+        v.send_text("sysi")?;
+        v.send_key("tab")?;
+        std::thread::sleep(Duration::from_millis(300));
+        v.send_text("\n")?;
+        let tab = v.wait_for("Kernel:", Duration::from_secs(15));
+        eprintln!("{} tab completion", if tab { "ok  " } else { "FAIL" });
+        // History: type a line, press Up, Enter.
+        v.send_text("echo recalled\n")?;
+        std::thread::sleep(Duration::from_millis(600));
+        v.send_key("up")?;
+        std::thread::sleep(Duration::from_millis(300));
+        v.send_key("ret")?;
+        std::thread::sleep(Duration::from_secs(1));
+        let log = v.log_text();
+        let hist = log.matches("recalled").count() >= 4;
+        eprintln!("{} history (Up key)", if hist { "ok  " } else { "FAIL" });
+        eprintln!("--- serial log ---\n{log}\n------------------");
+        ok &= tab && hist;
+        eprintln!("{}", if ok { "PASS: advanced kernel" } else { "FAIL: advanced kernel" });
+        std::process::exit(i32::from(!ok));
+    }
+    if ["desktop", "desk2"].contains(&a[2].as_str()) {
+        v.wait_for("OSKIT_DESKTOP", Duration::from_secs(60));
+        std::thread::sleep(Duration::from_secs(2));
+        let n = if a[2] == "desk2" { 3 } else { 3 };
+        for k in std::iter::repeat_n("right", n).chain(["ret"]) {
+            v.send_key(k)?;
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
     let ok = v.wait_for(want, Duration::from_secs(t));
     eprintln!("--- serial log ---\n{}\n------------------", v.log_text());
-    if ok && r.kind == Kind::Kernel {
+    if ok && r.kind == Kind::Kernel && !["login", "desktop", "desk2"].contains(&a[2].as_str()) {
         std::thread::sleep(Duration::from_secs(4));
         v.send_text(if a[2].starts_with("menu") { "hi\nsysinfo\n" } else { "calc 6 + 7\n" })?;
         std::thread::sleep(Duration::from_secs(3));
@@ -61,6 +254,7 @@ fn main() -> anyhow::Result<()> {
     if let Some(p) = a.get(3) {
         v.screenshot(std::path::Path::new(p))?;
     }
+    let ok = ok && (a[2] != "programs" || v.log_text().contains("Sum of the first ten Fibonacci numbers: 143"));
     eprintln!("{}", if ok { format!("PASS: saw {want}") } else { format!("FAIL: never saw {want}") });
     std::process::exit(if ok { 0 } else { 1 });
 }

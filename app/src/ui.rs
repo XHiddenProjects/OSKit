@@ -1,6 +1,9 @@
 use crate::theme::{self, card, muted, notice, ACCENT, BORDER, DANGER, MUTED, OK, WARNING};
 use egui::{Color32, RichText};
-use oskit_core::recipe::{BootMenu, CustomCommand, ExtraFile, MenuEntry, KERNEL_COMMANDS, MEMORY_STEPS};
+use oskit_core::recipe::{Lang, Program, BootMenu, CustomCommand, DesktopApp, KernelFile, DesktopTheme, ExtraFile, MenuEntry, OsFamily, KERNEL_COMMANDS, MEMORY_STEPS};
+use oskit_core::security::{self, Level};
+use oskit_core::toolchain::{self, Target};
+use oskit_core::script;
 use oskit_core::usb::{self, Drive};
 use oskit_core::vm::{self, Session, Vm};
 use oskit_core::{image_builder, Arch, Kind, Recipe};
@@ -14,7 +17,10 @@ enum Step {
     Basics,
     Boot,
     Menu,
+    Desktop,
     System,
+    Code,
+    Security,
     Advanced,
     Test,
     Usb,
@@ -26,7 +32,10 @@ const STEPS: &[(Step, &str, &str)] = &[
     (Step::Basics, "Basics", "Name and computer type"),
     (Step::Boot, "Boot screen", "Design what people see first"),
     (Step::Menu, "Boot menu", "Choices at start-up"),
+    (Step::Desktop, "Desktop", "Design the OS desktop (GUI)"),
     (Step::System, "System", "Kernel and system settings"),
+    (Step::Code, "Code", "Your own programs, any language"),
+    (Step::Security, "Security", "Passwords and hardening"),
     (Step::Advanced, "Advanced", "Build options and the recipe text"),
     (Step::Test, "Test", "Try it in a virtual machine"),
     (Step::Usb, "USB stick", "Make it bootable"),
@@ -37,6 +46,7 @@ enum Msg {
     Built(Result<PathBuf, String>),
     Step(String),
     UsbDone(Result<(), String>),
+    Compiled(Result<usize, String>),
     Drives(Result<Vec<Drive>, String>),
 }
 
@@ -64,6 +74,11 @@ pub struct App {
     logo_texture: Option<(Option<String>, egui::TextureHandle)>,
     raw_text: String,
     raw_error: Option<String>,
+    pw1: String,
+    pw2: String,
+    pw_msg: Option<(bool, String)>,
+    code_trusted: bool,
+    compile_out: Option<(bool, String)>,
 }
 
 fn data_dir() -> PathBuf {
@@ -78,12 +93,19 @@ impl App {
         theme::apply(&cc.egui_ctx);
         let (tx, rx) = channel();
         let work = data_dir();
-        let step = match std::env::var("OSKIT_STEP").as_deref() { Ok("basics") => Step::Basics, Ok("boot") => Step::Boot, Ok("menu") => Step::Menu, Ok("advanced") => Step::Advanced, Ok("system") => Step::System, Ok("test") => Step::Test, Ok("usb") => Step::Usb, Ok("share") => Step::Share, _ => Step::Start };
+        let step = match std::env::var("OSKIT_STEP").as_deref() { Ok("basics") => Step::Basics, Ok("boot") => Step::Boot, Ok("menu") => Step::Menu, Ok("desktop") => Step::Desktop, Ok("advanced") => Step::Advanced, Ok("security") => Step::Security, Ok("code") => Step::Code, Ok("system") => Step::System, Ok("test") => Step::Test, Ok("usb") => Step::Usb, Ok("share") => Step::Share, _ => Step::Start };
+        let mut recipe = Recipe::default();
+        if let Ok(k) = std::env::var("OSKIT_DEMO") {
+            // For screenshots and documentation: start with an own-kernel recipe.
+            recipe.kind = Kind::Kernel;
+            recipe.kernel.desktop = true;
+            if k == "code" { recipe.kernel.custom.enabled = true; recipe.kernel.custom.lang = Lang::Osl; recipe.kernel.custom.source = oskit_core::osl::SAMPLE_BOOT.to_string(); }
+        }
         App {
-            step, recipe: Recipe::default(), saved_path: None, work, rx, tx,
+            step, recipe, saved_path: None, work, rx, tx,
             status: String::new(), error: None, busy: None, image: None, image_recipe: None, vm: None, session: None,
             vm_started: None, log_text: String::new(), snapshot_name: "Snapshot 1".into(), drives: vec![], selected_drive: None,
-            usb_confirm: String::new(), usb_progress: None, logo_texture: None, raw_text: String::new(), raw_error: None,
+            usb_confirm: String::new(), usb_progress: None, logo_texture: None, raw_text: String::new(), raw_error: None, pw1: String::new(), pw2: String::new(), pw_msg: None, code_trusted: true, compile_out: None,
         }
     }
 
@@ -101,6 +123,7 @@ impl App {
             return self.fail(e);
         }
         let r = self.recipe.clone();
+        let trusted = self.code_trusted || !image_builder::has_code(&r);
         let dir = self.work.join("builds").join(r.slug());
         let tx = self.tx.clone();
         self.busy = Some("Building...".into());
@@ -110,16 +133,16 @@ impl App {
                 if r.kind == Kind::Iso {
                     // Test disk for installing the ISO onto.
                     let disk = dir.join("blank.img");
-                    if !disk.exists() {
-                        std::fs::File::create(&disk)?.set_len(16 << 30)?;
+                    if std::fs::metadata(&disk).ok().map(|m| m.len()) != Some(u64::from(r.vm.disk_gb) << 30) {
+                        std::fs::File::create(&disk)?.set_len(u64::from(r.vm.disk_gb) << 30)?;
                     }
                     return Ok(disk);
                 }
                 let out = dir.join(format!("{}-{}.img", r.slug(), r.arch.name()));
                 let t = tx.clone();
-                image_builder::build(&r, &out, &move |s| {
+                image_builder::build_with(&r, &out, &move |s| {
                     let _ = t.send(Msg::Step(s.to_string()));
-                })?;
+                }, trusted)?;
                 Ok(out)
             })();
             let _ = tx.send(Msg::Built(result.map_err(|e| format!("{e:#}"))));
@@ -171,6 +194,7 @@ impl App {
     fn load_recipe(&mut self, path: &Path, import: bool) {
         match Recipe::import(path) {
             Ok(r) => {
+                self.code_trusted = !image_builder::has_code(&r);
                 self.recipe = r;
                 self.saved_path = if import { None } else { Some(path.to_path_buf()) };
                 self.image = None;
@@ -187,6 +211,10 @@ impl App {
                 Msg::Step(s) => self.busy = Some(format!("{s}...")),
                 Msg::Built(Ok(p)) => { self.busy = None; self.image = Some(p); self.image_recipe = Some(self.recipe.clone()); self.status = "Ready.".into(); }
                 Msg::Built(Err(e)) => { self.busy = None; self.error = Some(e); }
+                Msg::Compiled(r) => {
+                    self.busy = None;
+                    self.compile_out = Some(match r { Ok(n) => (true, format!("The program was built ({n} bytes).")), Err(e) => (false, e) });
+                }
                 Msg::UsbDone(r) => {
                     self.usb_progress = None; self.busy = None;
                     match r { Ok(()) => self.status = "Done! Your USB stick is ready. Remove it safely, then boot a computer from it.".into(), Err(e) => self.error = Some(e) }
@@ -198,14 +226,164 @@ impl App {
             if let Ok(t) = std::fs::read(&v.log) { self.log_text = String::from_utf8_lossy(&t).replace('\r', "").replace("\x1b", ""); }
             if !v.is_running() {
                 let err = v.error_text();
+                let failed = v.failed();
                 self.vm = None;
-                if !err.trim().is_empty() { self.error = Some(format!("The virtual machine stopped: {}", err.trim())); }
+                if !err.trim().is_empty() && failed { self.error = Some(format!("The virtual machine stopped: {}", err.trim())); }
+                else { self.status = "The virtual machine was closed.".into(); }
             }
         }
         if self.busy.is_some() || self.vm.is_some() || self.usb_progress.is_some() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
     }
+}
+
+const SCRIPT_EXAMPLE: &str = "// Type: sum 5\nlet total = 0\nfor i in 1..arg(1) + 1 {\n    total += i\n}\nprint \"The sum of 1 to\", arg(1), \"is\", total\n";
+
+const SCRIPT_HELP: &str = "let x = 5             make or change a number
+x += 1                add to it (also -=)
+print \"Hi\", x        show text and numbers (write = without a new line)
+if x > 3 { ... } else { ... }
+while x < 10 { ... }     for i in 1..10 { ... }
+break  continue  stop
+arg(1) arg(2)         words typed after the command, as numbers; arg(0) = how many
+args                  inside print: the words as typed
+ask(\"Number? \")      ask for a number
+mem()  now()  rand(10)   memory in MiB, seconds since midnight, a random number
+run \"sysinfo\"        run another command
+color \"00ff00\"       change the text colour
+clear   wait 2        clear the screen, wait seconds
++ - * / %  == != < <= > >=  && ||  !
+Ctrl+C stops a running script.";
+
+fn base64_len(b64: &str) -> Result<usize, String> {
+    oskit_core::recipe::b64_decode(b64).map(|b| b.len()).map_err(|e| format!("The file is damaged: {e}"))
+}
+
+/// Language picker, code editor and compiler status. Returns true when "Check build" is pressed.
+fn code_box(ui: &mut egui::Ui, id: String, lang: &mut Lang, source: &mut String, binary: &mut String, target: Target, arch: Arch) -> bool {
+    let mut check = false;
+    let before = *lang;
+    ui.horizontal(|ui| {
+        ui.label("Language:");
+        egui::ComboBox::from_id_salt(("lang", id.clone())).selected_text(lang.label()).show_ui(ui, |ui| {
+            for l in Lang::ALL { if l.supports(target) { ui.selectable_value(lang, l, l.label()); } }
+        });
+        if *lang != Lang::Prebuilt {
+            if toolchain::available(*lang, target, arch) { theme::chip(ui, "Compiler found", OK); } else { theme::chip(ui, "Compiler not found", WARNING); }
+        }
+    });
+    if *lang != before && *lang != Lang::Prebuilt && (source.trim().is_empty() || source == toolchain::starter(before, target)) {
+        *source = toolchain::starter(*lang, target).to_string();
+    }
+    if *lang == Lang::Prebuilt {
+        ui.horizontal(|ui| {
+            let size = oskit_core::recipe::b64_decode(binary).map(|b| b.len()).unwrap_or(0);
+            ui.label(if size == 0 { "No file chosen".to_string() } else { format!("File chosen ({size} bytes)") });
+            if ui.button("Choose file...").clicked() {
+                if let Some(p) = rfd::FileDialog::new().pick_file() {
+                    match std::fs::metadata(&p) {
+                        Ok(m) if m.len() as usize <= toolchain::MAX_BINARY => if let Ok(bytes) = std::fs::read(&p) { *binary = oskit_core::recipe::b64_encode(&bytes); },
+                        _ => {}
+                    }
+                }
+            }
+        });
+        muted(ui, match target { Target::Linux => "A static Linux program for the chosen computer type.", Target::Uefi => "A UEFI program (.efi) for the chosen computer type." });
+    } else {
+        if !toolchain::available(*lang, target, arch) { muted(ui, toolchain::install_hint(*lang, target)); }
+        ui.add(egui::TextEdit::multiline(source).code_editor().desired_rows(12).desired_width(f32::INFINITY));
+        ui.horizontal(|ui| {
+            if ui.button("Check build").clicked() { check = true; }
+            if ui.button("Use starter code").clicked() { *source = toolchain::starter(*lang, target).to_string(); }
+        });
+        if *lang == Lang::Osl { osl_tools(ui, &id, source, target); }
+    }
+    check
+}
+
+/// A small picture of the desktop, drawn like the kernel draws it.
+fn desktop_preview(ui: &mut egui::Ui, t: &DesktopTheme, apps: &[DesktopApp], title: &str) {
+    let w = ui.available_width().min(640.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, w * 0.56), egui::Sense::hover());
+    let p = ui.painter_at(rect);
+    let bar = rect.height() * 0.09;
+    let (area_top, area_h) = if t.taskbar_top { (rect.top() + bar, rect.height() - bar) } else { (rect.top(), rect.height() - bar) };
+    let (a, b) = (rgb(t.wallpaper), rgb(t.wallpaper2));
+    if t.gradient {
+        let n = 40;
+        for i in 0..n {
+            let f = i as f32 / n as f32;
+            let c = Color32::from_rgb((a.r() as f32 + (b.r() as f32 - a.r() as f32) * f) as u8, (a.g() as f32 + (b.g() as f32 - a.g() as f32) * f) as u8, (a.b() as f32 + (b.b() as f32 - a.b() as f32) * f) as u8);
+            p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.left(), area_top + area_h * f), egui::vec2(w, area_h / n as f32 + 1.0)), 0.0, c);
+        }
+    } else {
+        p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.left(), area_top), egui::vec2(w, area_h)), 0.0, a);
+    }
+    let scale = w / 1280.0;
+    let (iw, ih, gap) = match t.icon_size { 1 => (130.0, 90.0, 18.0), 3 => (210.0, 150.0, 28.0), _ => (170.0, 120.0, 24.0) };
+    let mut names: Vec<String> = Vec::new();
+    if t.terminal { names.push("Terminal".into()); }
+    if t.system_info { names.push("System info".into()); }
+    if t.about { names.push("About".into()); }
+    names.extend(apps.iter().map(|a| a.name.clone()));
+    let cols = (((1280.0 - 2.0 * gap) / (iw + gap)) as usize).max(1);
+    for (i, n) in names.iter().enumerate() {
+        let (x, y) = (gap + (i % cols) as f32 * (iw + gap), gap + (i / cols) as f32 * (ih + gap));
+        if y + ih > area_h / scale { break; }
+        let r = egui::Rect::from_min_size(rect.min + egui::vec2(x * scale, area_top - rect.top() + y * scale), egui::vec2(iw * scale, ih * scale));
+        if i == 0 { p.rect_filled(r.expand(4.0 * scale), 0.0, rgb(t.accent)); }
+        p.rect_filled(r, 0.0, Color32::from_black_alpha(90));
+        let side = ih * scale * 0.5;
+        let icon = egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 12.0 * scale + side / 2.0), egui::vec2(side, side));
+        p.rect_filled(icon, 0.0, rgb(t.accent));
+        p.text(icon.center(), egui::Align2::CENTER_CENTER, n.chars().next().unwrap_or('?'), egui::FontId::monospace(side * 0.6), Color32::BLACK);
+        p.text(egui::pos2(r.center().x, r.bottom() - 14.0 * scale), egui::Align2::CENTER_CENTER, n, egui::FontId::monospace((16.0 * scale).max(7.0)), rgb(t.text));
+    }
+    let by = if t.taskbar_top { rect.top() } else { rect.bottom() - bar };
+    p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.left(), by), egui::vec2(w, bar)), 0.0, rgb(t.taskbar));
+    let line_y = if t.taskbar_top { by + bar - 1.5 } else { by };
+    p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.left(), line_y), egui::vec2(w, 1.5)), 0.0, rgb(t.accent));
+    let font = egui::FontId::monospace((16.0 * scale).max(7.0));
+    let label = if t.label.trim().is_empty() { title } else { t.label.as_str() };
+    p.text(egui::pos2(rect.left() + 12.0 * scale, by + bar / 2.0), egui::Align2::LEFT_CENTER, label, font.clone(), rgb(t.text));
+    if t.clock { p.text(egui::pos2(rect.right() - 12.0 * scale, by + bar / 2.0), egui::Align2::RIGHT_CENTER, "12:34", font.clone(), rgb(t.text)); }
+    if t.hint { p.text(egui::pos2(rect.center().x, by + bar / 2.0), egui::Align2::CENTER_CENTER, "Arrows: move   Enter: open   Esc: close", font, Color32::from_rgb(139, 150, 171)); }
+}
+
+/// Live check, "show the generated code" and the reference for the OSKit language.
+fn osl_tools(ui: &mut egui::Ui, id: &str, source: &str, target: Target) {
+    use oskit_core::osl;
+    let program = osl::parse(source);
+    match &program {
+        Ok(_) => { theme::chip(ui, "Code OK", OK); }
+        Err(e) => { ui.label(RichText::new(e).color(DANGER)); }
+    }
+    ui.collapsing("Show it as C, C++, Rust, Go or Zig", |ui| {
+        let key = egui::Id::new(("osl-lang", id));
+        let options: &[Lang] = toolchain::osl_backends(target);
+        let mut pick: Lang = ui.data_mut(|d| d.get_temp(key)).unwrap_or(options[0]);
+        if !options.contains(&pick) { pick = options[0]; }
+        ui.horizontal(|ui| {
+            for l in options { ui.selectable_value(&mut pick, *l, l.label()); }
+        });
+        ui.data_mut(|d| d.insert_temp(key, pick));
+        let flavor = if target == Target::Uefi { osl::Flavor::Uefi } else { osl::Flavor::Hosted };
+        match &program {
+            Ok(p) => match osl::generate(p, pick, flavor) {
+                Ok(code) => {
+                    if ui.button("Copy this code").clicked() { ui.ctx().copy_text(code.clone()); }
+                    ui.add(egui::TextEdit::multiline(&mut code.as_str()).code_editor().desired_rows(10).desired_width(f32::INFINITY));
+                }
+                Err(e) => { ui.label(RichText::new(e).color(WARNING)); }
+            },
+            Err(_) => { muted(ui, "Fix the problem above to see the generated code."); }
+        }
+    });
+    ui.collapsing("OSKit language reference", |ui| {
+        ui.label(RichText::new(osl::REFERENCE).monospace().size(13.0));
+        muted(ui, "The full guide is in docs/LANGUAGE.md.");
+    });
 }
 
 fn rgb(c: [u8; 3]) -> Color32 { Color32::from_rgb(c[0], c[1], c[2]) }
@@ -224,6 +402,9 @@ fn vm_options(r: &Recipe, dir: &Path, extra: Option<PathBuf>) -> vm::Options {
     o.network = r.vm.network;
     o.acceleration = r.vm.acceleration;
     o.extra_disk = extra;
+    // Graphical systems need a pointer; Windows and similar need devices they already know.
+    o.pointer = r.kind == Kind::Iso;
+    o.compat = r.kind == Kind::Iso && r.os_family.compatible_devices();
     o
 }
 
@@ -243,21 +424,32 @@ impl eframe::App for App {
         self.poll(&ctx);
         egui::Panel::left("steps").exact_size(236.0).frame(egui::Frame::new().fill(theme::SIDEBAR).inner_margin(egui::Margin::same(14))).show(ui, |ui| {
             ui.add_space(6.0);
-            ui.label(RichText::new("OSKit").size(30.0).strong().color(ACCENT));
-            muted(ui, "Build your own operating system");
-            ui.add_space(14.0);
-            for (n, (s, name, hint)) in STEPS.iter().enumerate() {
-                let sel = self.step == *s;
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
-                let p = ui.painter();
-                if sel { p.rect_filled(rect, 8.0, Color32::from_rgb(28, 40, 66)); }
-                else if resp.hovered() { p.rect_filled(rect, 8.0, Color32::from_rgb(22, 30, 48)); }
-                let c = egui::pos2(rect.left() + 22.0, rect.center().y);
-                p.circle_filled(c, 13.0, if sel { ACCENT } else { Color32::from_rgb(34, 44, 66) });
-                p.text(c, egui::Align2::CENTER_CENTER, (n + 1).to_string(), egui::FontId::proportional(14.0), if sel { Color32::BLACK } else { MUTED });
-                p.text(egui::pos2(rect.left() + 46.0, rect.center().y), egui::Align2::LEFT_CENTER, *name, egui::FontId::proportional(16.0), if sel { Color32::WHITE } else { theme::TEXT });
-                if resp.on_hover_text(*hint).clicked() { self.step = *s; }
-            }
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::hover());
+                ui.painter().rect_filled(r, 10.0, theme::ACCENT_DARK);
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "O", egui::FontId::proportional(22.0), Color32::WHITE);
+                ui.vertical(|ui| {
+                    ui.add_space(-2.0);
+                    ui.label(RichText::new("OSKit").size(22.0).strong());
+                    ui.label(RichText::new("OS builder").size(12.5).color(MUTED));
+                });
+            });
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
+                for (n, (s, name, hint)) in STEPS.iter().enumerate() {
+                    match n { 0 => theme::section_label(ui, "START"), 2 => theme::section_label(ui, "DESIGN"), 5 => theme::section_label(ui, "SYSTEM"), 9 => theme::section_label(ui, "TEST AND SHIP"), _ => {} }
+                    let sel = self.step == *s;
+                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
+                    let p = ui.painter();
+                    if sel { p.rect_filled(rect, 10.0, Color32::from_rgb(28, 42, 72)); p.rect_filled(egui::Rect::from_min_size(rect.min + egui::vec2(0.0, 8.0), egui::vec2(3.0, 20.0)), 2.0, ACCENT); }
+                    else if resp.hovered() { p.rect_filled(rect, 10.0, Color32::from_rgb(23, 31, 49)); }
+                    let c = egui::pos2(rect.left() + 24.0, rect.center().y);
+                    p.circle_filled(c, 11.0, if sel { ACCENT } else { Color32::from_rgb(34, 44, 66) });
+                    p.text(c, egui::Align2::CENTER_CENTER, (n + 1).to_string(), egui::FontId::proportional(12.5), if sel { Color32::BLACK } else { MUTED });
+                    p.text(egui::pos2(rect.left() + 44.0, rect.center().y), egui::Align2::LEFT_CENTER, *name, egui::FontId::proportional(15.5), if sel { Color32::WHITE } else { theme::TEXT });
+                    if resp.on_hover_text(*hint).clicked() { self.step = *s; }
+                }
+            });
         });
         egui::Panel::bottom("status").frame(egui::Frame::new().fill(theme::SIDEBAR).inner_margin(egui::Margin::symmetric(16, 8))).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -289,7 +481,10 @@ impl eframe::App for App {
                     Step::Basics => self.page_basics(ui),
                     Step::Boot => self.page_boot(ui),
                     Step::Menu => self.page_menu(ui),
+                    Step::Desktop => self.page_desktop(ui),
                     Step::System => self.page_system(ui),
+                    Step::Code => self.page_code(ui),
+                    Step::Security => self.page_security(ui),
                     Step::Advanced => self.page_advanced(ui),
                     Step::Test => self.page_test(ui),
                     Step::Usb => self.page_usb(ui),
@@ -321,7 +516,7 @@ impl App {
                 });
             });
             if picked {
-                self.recipe = r.clone(); self.saved_path = None; self.image = None; self.error = None; self.step = Step::Basics;
+                self.code_trusted = true; self.recipe = r.clone(); self.saved_path = None; self.image = None; self.error = None; self.step = Step::Basics;
             }
         }
         ui.add_space(8.0);
@@ -343,15 +538,32 @@ impl App {
         card(ui, "Name", "", |ui| { ui.add(egui::TextEdit::singleline(&mut self.recipe.name).desired_width(340.0)); });
         card(ui, "Kind of system", "", |ui| {
             ui.radio_value(&mut self.recipe.kind, Kind::Linux, "Linux-based: real programs and commands, many computers");
-            ui.radio_value(&mut self.recipe.kind, Kind::Kernel, "Own kernel: written from scratch in Rust, small and simple");
-            ui.radio_value(&mut self.recipe.kind, Kind::Iso, "Existing OS: use an installer (ISO) such as Windows, Ubuntu or any Linux");
-            if self.recipe.kind == Kind::Iso {
-                ui.horizontal(|ui| {
-                    ui.label(self.recipe.iso.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "No ISO chosen".into()));
-                    if ui.button("Choose ISO file...").clicked() { self.recipe.iso = self.pick_file("Disc image", &["iso", "img"]); }
-                });
-            }
+            ui.radio_value(&mut self.recipe.kind, Kind::Kernel, "Own kernel: small and simple, with your own code in any language");
+            ui.radio_value(&mut self.recipe.kind, Kind::Iso, "Existing OS: Windows, Linux, Android, macOS (Apple hardware only) or another, from its installer file");
         });
+        if self.recipe.kind == Kind::Iso {
+            card(ui, "Which operating system?", "Use the system's own installer. OSKit does not include or download any of them.", |ui| {
+                let before = self.recipe.os_family;
+                for f in OsFamily::ALL { ui.radio_value(&mut self.recipe.os_family, f, f.label()); }
+                if before != self.recipe.os_family {
+                    let (m, c, d) = self.recipe.os_family.suggested();
+                    self.recipe.vm.memory_mb = m; self.recipe.vm.cpus = c; self.recipe.vm.disk_gb = d;
+                }
+                muted(ui, self.recipe.os_family.advice());
+                if self.recipe.os_family == OsFamily::Macos {
+                    notice(ui, WARNING, "macOS may only run on Apple hardware. OSKit cannot provide or set up macOS for you.");
+                }
+                ui.horizontal(|ui| {
+                    ui.label(self.recipe.iso.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "No installer file chosen".into()));
+                    if ui.button("Choose installer (ISO) file...").clicked() { self.recipe.iso = self.pick_file("Disc image", &["iso", "img"]); }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Virtual disk size:");
+                    ui.add(egui::DragValue::new(&mut self.recipe.vm.disk_gb).range(1..=2048).suffix(" GB"));
+                    muted(ui, "Suggested values were applied for this system.");
+                });
+            });
+        }
         card(ui, "Which computers should it run on?", "", |ui| {
             for a in [Arch::X86_64, Arch::Aarch64] {
                 ui.radio_value(&mut self.recipe.arch, a, a.label());
@@ -378,7 +590,7 @@ impl App {
             });
             card(ui, "Colours", "", |ui| {
                 colour(ui, "Background:", &mut b.background);
-                ui.checkbox(&mut b.gradient, "Fade to a second colour");
+                theme::switch(ui, &mut b.gradient, "Fade to a second colour");
                 if b.gradient { colour(ui, "Bottom colour:", &mut b.background2); }
                 colour(ui, "Text:", &mut b.text);
                 colour(ui, "Accent:", &mut b.accent);
@@ -459,7 +671,7 @@ impl App {
         let kind = self.recipe.kind;
         let m = &mut self.recipe.menu;
         card(ui, "Menu", "", |ui| {
-            ui.checkbox(&mut m.enabled, "Show a boot menu");
+            theme::switch(ui, &mut m.enabled, "Show a boot menu");
             ui.add_enabled_ui(m.enabled, |ui| {
                 ui.horizontal(|ui| { ui.label("Title:"); ui.text_edit_singleline(&mut m.title); });
                 ui.horizontal(|ui| {
@@ -494,6 +706,89 @@ impl App {
         self.next(ui, Step::System, "Next: system settings  >");
     }
 
+    fn page_desktop(&mut self, ui: &mut egui::Ui) {
+        heading(ui, "Desktop", "Design the graphical desktop of your operating system: wallpaper, taskbar, icons and apps.");
+        match self.recipe.kind {
+            Kind::Iso => {
+                notice(ui, theme::ACCENT, "An existing OS (Windows, macOS, Android, a Linux desktop...) brings its own desktop. Choose its family on the Basics page. To get your own desktop, use the \"own kernel\" system type.");
+                self.next(ui, Step::System, "Next: system  >");
+                return;
+            }
+            Kind::Linux => {
+                notice(ui, theme::ACCENT, "The small Linux system OSKit builds is text based and has no desktop. For a Linux desktop, use \"Existing OS\" with a desktop ISO (Ubuntu, Fedora, Mint...). To design your own desktop, switch to the own kernel system type.");
+                if ui.add(theme::primary("Use my own kernel with a desktop")).clicked() {
+                    self.recipe.kind = Kind::Kernel;
+                    self.recipe.kernel.desktop = true;
+                }
+                self.next(ui, Step::System, "Next: system  >");
+                return;
+            }
+            Kind::Kernel => {}
+        }
+        let standalone = self.recipe.kernel.standalone;
+        card(ui, "Desktop", "", |ui| {
+            ui.add_enabled_ui(!standalone, |ui| { theme::switch(ui, &mut self.recipe.kernel.desktop, "Start with a desktop"); });
+            if standalone { muted(ui, "The desktop needs the firmware: turn off standalone mode (System page) to use it."); }
+            muted(ui, "Controlled with the keyboard: arrows move, Enter opens, Esc closes. Your boot menu choice, password and own program run before it.");
+        });
+        if !self.recipe.kernel.desktop || standalone {
+            self.next(ui, Step::System, "Next: system  >");
+            return;
+        }
+        let k = &mut self.recipe.kernel;
+        let t = &mut k.desktop_theme;
+        card(ui, "Preview", "", |ui| { desktop_preview(ui, t, &k.desktop_apps, &self.recipe.boot.title); });
+        let t = &mut k.desktop_theme;
+        card(ui, "Look", "", |ui| {
+            theme::switch(ui, &mut t.gradient, "Wallpaper gradient");
+            ui.horizontal_wrapped(|ui| {
+                colour(ui, if t.gradient { "Wallpaper top" } else { "Wallpaper" }, &mut t.wallpaper);
+                if t.gradient { colour(ui, "Wallpaper bottom", &mut t.wallpaper2); }
+                colour(ui, "Accent", &mut t.accent);
+                colour(ui, "Text", &mut t.text);
+                colour(ui, "Taskbar", &mut t.taskbar);
+                colour(ui, "Windows", &mut t.window);
+            });
+            ui.horizontal(|ui| {
+                ui.label("Icon size:");
+                for (n, name) in [(1u8, "Small"), (2, "Normal"), (3, "Large")] { ui.selectable_value(&mut t.icon_size, n, name); }
+            });
+            if ui.button("Reset the look").clicked() { *t = DesktopTheme::default(); }
+        });
+        card(ui, "Taskbar", "", |ui| {
+            ui.horizontal(|ui| { ui.label("Text at the left:"); ui.add(egui::TextEdit::singleline(&mut t.label).desired_width(200.0).hint_text("(the system name)")); });
+            t.label = t.label.chars().filter(|c| !c.is_control()).take(24).collect();
+            theme::switch(ui, &mut t.taskbar_top, "Taskbar at the top");
+            theme::switch(ui, &mut t.clock, "Show the clock");
+            theme::switch(ui, &mut t.hint, "Show the key hints");
+        });
+        card(ui, "Apps", "Icons on the desktop. An app can show text, or run a command from the kernel (for example sysinfo, or one of your own commands).", |ui| {
+            theme::switch(ui, &mut t.terminal, "Terminal (the kernel command line)");
+            theme::switch(ui, &mut t.system_info, "System info");
+            theme::switch(ui, &mut t.about, "About");
+            ui.separator();
+            let mut remove = None;
+            for (i, a) in k.desktop_apps.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut a.name).desired_width(150.0).hint_text("App name"));
+                    a.name = a.name.chars().filter(|c| !c.is_control()).take(16).collect();
+                    ui.label("runs command:");
+                    ui.add(egui::TextEdit::singleline(&mut a.command).desired_width(180.0).hint_text("(none: show the text)"));
+                    a.command = a.command.chars().filter(|c| !c.is_control()).take(100).collect();
+                    if ui.button("Remove").clicked() { remove = Some(i); }
+                });
+                if a.command.trim().is_empty() {
+                    ui.add(egui::TextEdit::multiline(&mut a.text).desired_rows(3).desired_width(f32::INFINITY).hint_text("Text shown in the window"));
+                }
+            }
+            if let Some(i) = remove { k.desktop_apps.remove(i); }
+            if k.desktop_apps.len() < 12 && ui.button("Add an app").clicked() {
+                k.desktop_apps.push(DesktopApp { name: "Notes".into(), text: "Write something here.".into(), command: String::new() });
+            }
+        });
+        self.next(ui, Step::System, "Next: system  >");
+    }
+
     fn page_system(&mut self, ui: &mut egui::Ui) {
         heading(ui, "System settings", "Choose how your system behaves.");
         let arch = self.recipe.arch;
@@ -517,7 +812,7 @@ impl App {
                     });
                 });
                 card(ui, "Start-up", "Runs as administrator every time the system starts.", |ui| {
-                    ui.checkbox(&mut l.network, "Connect to the internet automatically");
+                    theme::switch(ui, &mut l.network, "Connect to the internet automatically");
                     ui.label("Commands to run at every start (optional):");
                     ui.add(egui::TextEdit::multiline(&mut l.startup_script).desired_rows(4).desired_width(f32::INFINITY).code_editor());
                     ui.label("Environment variables (one NAME=value per line):");
@@ -538,10 +833,10 @@ impl App {
                     muted(ui, "A file starting with #! becomes a program you can run.");
                 });
                 card(ui, "Kernel settings", "", |ui| {
-                    ui.checkbox(&mut l.quiet, "Quiet start-up (hide technical messages)");
-                    ui.checkbox(&mut l.safe_graphics, "Safe graphics mode (use if the screen stays black)");
-                    ui.checkbox(&mut l.single_cpu, "Use only one processor core");
-                    ui.checkbox(&mut l.acpi, "Power management (ACPI)");
+                    theme::switch(ui, &mut l.quiet, "Quiet start-up (hide technical messages)");
+                    theme::switch(ui, &mut l.safe_graphics, "Safe graphics mode (use if the screen stays black)");
+                    theme::switch(ui, &mut l.single_cpu, "Use only one processor core");
+                    theme::switch(ui, &mut l.acpi, "Power management (ACPI)");
                     ui.horizontal(|ui| { ui.label("Message detail:"); ui.add(egui::Slider::new(&mut l.log_level, 0..=7)); });
                     ui.horizontal(|ui| { ui.label("Restart after a crash in"); ui.add(egui::Slider::new(&mut l.panic_seconds, 0..=60).suffix(" s")); });
                     ui.horizontal(|ui| { ui.label("Use at most"); ui.add(egui::DragValue::new(&mut l.memory_limit_mb).range(0..=262144).speed(64).suffix(" MB")); muted(ui, "0 = all memory"); });
@@ -566,34 +861,209 @@ impl App {
                     ui.horizontal_wrapped(|ui| {
                         for c in KERNEL_COMMANDS {
                             let mut on = k.commands.iter().any(|x| x == c);
-                            if ui.checkbox(&mut on, *c).changed() {
+                            if theme::switch(ui, &mut on, *c).changed() {
                                 k.commands.retain(|x| x != c);
                                 if on { k.commands.push(c.to_string()); }
                             }
                         }
                     });
                 });
-                card(ui, "Your own commands", "Typing the name prints the text.", |ui| {
+                card(ui, "Your own commands", "Type the name to run it. Use plain text, or write code in OSKit Script: OSKit turns it into a small program the kernel runs.", |ui| {
                     let mut remove = None;
                     for (i, c) in k.custom_commands.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(120.0).hint_text("name"));
-                            ui.add(egui::TextEdit::singleline(&mut c.output).desired_width(380.0).hint_text("text to print"));
+                            ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(140.0).hint_text("name"));
+                            c.name = c.name.chars().map(|ch| if ch == ' ' { '-' } else { ch }).filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_').take(16).collect();
+                            let mut code = !c.script.is_empty();
+                            if ui.selectable_label(!code, "Text").clicked() { code = false; c.script.clear(); }
+                            if ui.selectable_label(code, "Code").clicked() && !code { code = true; c.script = SCRIPT_EXAMPLE.to_string(); }
+                            let _ = code;
                             if ui.button("Remove").clicked() { remove = Some(i); }
                         });
+                        if c.name.is_empty() { ui.label(RichText::new("Give the command a name (letters, numbers, - and _).").color(WARNING)); }
+                        if c.script.is_empty() {
+                            ui.add(egui::TextEdit::multiline(&mut c.output).desired_rows(2).desired_width(f32::INFINITY).hint_text("Text to print"));
+                        } else {
+                            ui.add(egui::TextEdit::multiline(&mut c.script).code_editor().desired_rows(7).desired_width(f32::INFINITY));
+                            match script::compile(&c.script) {
+                                Ok(b) => { theme::chip(ui, &format!("Code OK  -  {} of {} bytes", b.len(), script::MAX_BYTECODE), OK); }
+                                Err(e) => { ui.label(RichText::new(e).color(DANGER)); }
+                            }
+                            ui.collapsing("Try it here", |ui| {
+                                let id = egui::Id::new(("try-args", i));
+                                let mut args: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_else(|| "5".to_string());
+                                ui.horizontal(|ui| { ui.label("Words typed after the name:"); ui.add(egui::TextEdit::singleline(&mut args).desired_width(160.0)); });
+                                ui.data_mut(|d| d.insert_temp(id, args.clone()));
+                                let words: Vec<&str> = args.split_whitespace().collect();
+                                match script::compile(&c.script).map_err(|e| e).and_then(|b| script::simulate(&b, &words, &[5])) {
+                                    Ok(t) => { ui.add(egui::TextEdit::multiline(&mut t.as_str()).code_editor().desired_rows(3).desired_width(f32::INFINITY)); muted(ui, "Commands started with run, and colours, are not shown here; ask() answers 5 in this preview."); }
+                                    Err(e) => { ui.label(RichText::new(e).color(DANGER)); }
+                                }
+                            });
+                        }
+                        ui.separator();
                     }
                     if let Some(i) = remove { k.custom_commands.remove(i); }
-                    if ui.button("Add command").clicked() { k.custom_commands.push(CustomCommand { name: "hello".into(), output: "Hello from my OS!".into() }); }
+                    ui.horizontal(|ui| {
+                        if ui.button("Add text command").clicked() { k.custom_commands.push(CustomCommand { name: "hello".into(), output: "Hello from my OS!".into(), script: String::new() }); }
+                        if ui.button("Add code command").clicked() { k.custom_commands.push(CustomCommand { name: "sum".into(), output: String::new(), script: SCRIPT_EXAMPLE.to_string() }); }
+                    });
+                    ui.collapsing("OSKit Script reference", |ui| { ui.label(RichText::new(SCRIPT_HELP).monospace().size(13.0)); });
                 });
+                card(ui, "Files in memory", "The kernel has a small memory disk (ls, cat, write, rm, source). Files you add here exist at start-up, so you can ship notes or start-up scripts (run one with: source NAME).", |ui| {
+                    let mut remove = None;
+                    for (i, f) in k.files.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut f.name).desired_width(150.0).hint_text("file name"));
+                            f.name = f.name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).take(16).collect();
+                            if ui.button("Remove").clicked() { remove = Some(i); }
+                        });
+                        ui.add(egui::TextEdit::multiline(&mut f.text).code_editor().desired_rows(3).desired_width(f32::INFINITY));
+                        f.text = f.text.chars().filter(|c| c.is_ascii() && (*c == '\n' || !c.is_control())).take(500).collect();
+                    }
+                    if let Some(i) = remove { k.files.remove(i); }
+                    if k.files.len() < 12 && ui.button("Add a file").clicked() {
+                        k.files.push(KernelFile { name: format!("notes{}.txt", k.files.len() + 1), text: "Hello from a file in memory.".into() });
+                    }
+                    muted(ui, "Up to 12 files, 500 plain characters each. The kernel also has variables (set NAME=value, then $NAME), aliases, history with the Up and Down keys, Tab completion, > and >> to save output, and lspci.");
+                });
+                muted(ui, "The desktop (windows, icons, taskbar) has its own step: Desktop.");
                 card(ui, "Experimental", "", |ui| {
                     ui.add_enabled_ui(arch == Arch::X86_64, |ui| {
-                        ui.checkbox(&mut self.recipe.kernel.standalone, "Standalone mode: the kernel uses its own drivers instead of the computer's firmware");
+                        theme::switch(ui, &mut self.recipe.kernel.standalone, "Standalone mode: the kernel uses its own drivers instead of the computer's firmware");
                     });
                     muted(ui, "Standalone mode needs a PS/2 keyboard or the computer's USB keyboard emulation, and is only available for Intel / AMD.");
                 });
             }
             Kind::Iso => { muted(ui, "An existing OS keeps its own settings. You can change how much memory the test machine gets on the Test page."); }
         }
+        self.next(ui, Step::Security, "Next: security  >");
+    }
+
+    fn page_code(&mut self, ui: &mut egui::Ui) {
+        heading(ui, "Your own code", "Write programs in the language you like. OSKit compiles them with compilers already on this computer; it never downloads one.");
+        let arch = self.recipe.arch;
+        if image_builder::has_code(&self.recipe) && !self.code_trusted {
+            notice(ui, WARNING, "This recipe came from a file and contains program code. Read it below. Building runs compilers on your computer and puts the programs into the system.");
+            if ui.add(theme::primary("I have read it - approve")).clicked() { self.code_trusted = true; }
+            ui.add_space(6.0);
+        }
+        let mut check: Option<(Lang, String, String, Target)> = None;
+        match self.recipe.kind {
+            Kind::Linux => {
+                card(ui, "Programs inside your Linux system", "Each program is placed in /bin, so you can type its name. Use any language that makes a static Linux program.", |ui| {
+                    let mut remove = None;
+                    for (i, p) in self.recipe.programs.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(160.0).hint_text("program name"));
+                            p.name = p.name.chars().map(|c| if c == ' ' { '-' } else { c }).filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')).take(32).collect();
+                            if ui.button("Remove program").clicked() { remove = Some(i); }
+                        });
+                        if code_box(ui, format!("prog{i}"), &mut p.lang, &mut p.source, &mut p.binary, Target::Linux, arch) {
+                            check = Some((p.lang, p.source.clone(), p.binary.clone(), Target::Linux));
+                        }
+                        ui.separator();
+                    }
+                    if let Some(i) = remove { self.recipe.programs.remove(i); }
+                    if self.recipe.programs.len() < 16 && ui.button("Add a program").clicked() {
+                        self.recipe.programs.push(Program { name: format!("hello{}", self.recipe.programs.len() + 1), lang: Lang::C, source: toolchain::starter(Lang::C, Target::Linux).to_string(), binary: String::new() });
+                    }
+                });
+            }
+            Kind::Kernel => {
+                card(ui, "Your own boot program or kernel", "Instead of (or before) the OSKit command line, OSKit can start a program you made in the OSKit language (one source that becomes C, C++, Rust, Go or Zig), in C, C++, Rust or Zig directly, or a finished file from another language. It runs after the boot screen, menu and password. When it returns, OSKit's command line follows.", |ui| {
+                    let standalone = self.recipe.kernel.standalone;
+                    ui.add_enabled_ui(!standalone, |ui| { theme::switch(ui, &mut self.recipe.kernel.custom.enabled, "Start my own program"); });
+                    if standalone { muted(ui, "Turn off standalone mode (System page) to use your own program."); }
+                    let ck = &mut self.recipe.kernel.custom;
+                    if ck.enabled {
+                        if code_box(ui, "kernel".to_string(), &mut ck.lang, &mut ck.source, &mut ck.binary, Target::Uefi, arch) {
+                            check = Some((ck.lang, ck.source.clone(), ck.binary.clone(), Target::Uefi));
+                        }
+                        muted(ui, "The menu entry you choose is given to your program as its load options (text).");
+                    }
+                });
+            }
+            Kind::Iso => { notice(ui, theme::ACCENT, "An existing OS comes with its own software. Install your programs inside it."); }
+        }
+        if let Some((lang, source, binary, target)) = check {
+            self.compile_out = None;
+            self.busy = Some("Compiling...".into());
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let r = if lang == Lang::Prebuilt {
+                    base64_len(&binary)
+                } else {
+                    toolchain::compile(lang, target, arch, &source, &|_| {}).map(|b| b.len()).map_err(|e| format!("{e:#}"))
+                };
+                let _ = tx.send(Msg::Compiled(r));
+            });
+        }
+        if let Some((ok, text)) = &self.compile_out {
+            card(ui, if *ok { "Build result" } else { "The build did not work" }, "", |ui| {
+                ui.label(RichText::new(text).color(if *ok { OK } else { DANGER }).monospace().size(13.0));
+            });
+        }
+        card(ui, "Good to know", "", |ui| {
+            muted(ui, "Linux programs must be static (no extra libraries): Zig or gcc for C and C++, Go with CGO off, Rust for the musl target.");
+            muted(ui, "A ready-made file can come from any language, for example TinyGo, Nim, D or Odin.");
+            muted(ui, "Program code in a shared recipe runs compilers on your computer when you build: only approve code you have read.");
+        });
+        self.next(ui, Step::Security, "Next: security  >");
+    }
+
+    fn page_security(&mut self, ui: &mut egui::Ui) {
+        heading(ui, "Security", "Protect the system you are building. Settings here are checked at the bottom.");
+        let kind = self.recipe.kind;
+        if kind == Kind::Iso {
+            notice(ui, theme::ACCENT, "An existing OS has its own security. After installing it, use its accounts, updates and disk encryption.");
+        } else {
+            let has_pw = self.recipe.security.password_required;
+            card(ui, "Password", "People must type it before they can use the system. Only a scrambled form is saved, never the password itself.", |ui| {
+                ui.horizontal(|ui| { ui.label("New password:"); ui.add(egui::TextEdit::singleline(&mut self.pw1).password(true).desired_width(220.0)); });
+                ui.horizontal(|ui| { ui.label("Repeat it:"); ui.add(egui::TextEdit::singleline(&mut self.pw2).password(true).desired_width(220.0)); });
+                ui.horizontal(|ui| {
+                    if ui.button(if has_pw { "Change password" } else { "Set password" }).clicked() {
+                        if self.pw1 != self.pw2 { self.pw_msg = Some((false, "The two passwords are not the same.".into())); }
+                        else {
+                            match self.recipe.set_password(&self.pw1) {
+                                Ok(()) => { self.pw_msg = Some((true, "Password saved.".into())); self.pw1.clear(); self.pw2.clear(); }
+                                Err(e) => self.pw_msg = Some((false, format!("{e:#}"))),
+                            }
+                        }
+                    }
+                    if has_pw && ui.button("Remove password").clicked() {
+                        let s = &mut self.recipe.security;
+                        s.password_required = false; s.lock_menu = false; s.salt.clear(); s.hash.clear();
+                        self.pw_msg = Some((true, "Password removed.".into()));
+                    }
+                });
+                if let Some((ok, m)) = &self.pw_msg { ui.label(RichText::new(m).color(if *ok { OK } else { DANGER })); }
+                if has_pw {
+                    let s = &mut self.recipe.security;
+                    ui.horizontal(|ui| { ui.label("Wrong tries before waiting:"); ui.add(egui::Slider::new(&mut s.max_attempts, 1..=10)); });
+                    ui.horizontal(|ui| { ui.label("Waiting time:"); ui.add(egui::Slider::new(&mut s.lock_seconds, 0..=120).suffix(" s")); });
+                    theme::switch(ui, &mut s.lock_menu, "Ask for the password to pick any boot menu entry except the default");
+                }
+            });
+            if kind == Kind::Linux {
+                let s = &mut self.recipe.security;
+                card(ui, "Hardening", "Extra protection built into the Linux system.", |ui| {
+                    theme::switch(ui, &mut s.hardened_kernel, "Hardened kernel: clear memory on use, randomise layout, switch off debugging");
+                    theme::switch(ui, &mut s.hardened_settings, "Hardened settings: hide kernel addresses, limit debugging, SysRq, BPF and risky network features");
+                    theme::switch(ui, &mut s.limit_tools, "Remove wget, dd, mount and fdisk after start-up");
+                    theme::switch(ui, &mut s.serial_shell, "Offer a shell on the serial port (turn off for computers others can plug into)");
+                    muted(ui, "The internet connection can be turned off on the System page.");
+                });
+            }
+        }
+        let findings = security::audit(&self.recipe);
+        card(ui, "Security check", "What is and is not protected right now.", |ui| {
+            for f in &findings {
+                let (mark, colour) = match f.level { Level::Good => ("OK", OK), Level::Note => ("i", MUTED), Level::Warning => ("!", WARNING) };
+                ui.horizontal_wrapped(|ui| { ui.label(RichText::new(mark).color(colour).strong()); ui.label(&f.text); });
+            }
+        });
         self.next(ui, Step::Advanced, "Next: advanced  >");
     }
 
@@ -619,7 +1089,7 @@ impl App {
                 }
                 if ui.add_enabled(!self.raw_text.is_empty(), egui::Button::new("Apply")).clicked() {
                     match Recipe::from_text(&self.raw_text) {
-                        Ok(mut r) => { r.iso = self.recipe.iso.clone(); match r.validate() { Ok(()) => { self.recipe = r; self.raw_error = None; self.status = "Recipe updated.".into(); } Err(e) => self.raw_error = Some(format!("{e:#}")) } }
+                        Ok(mut r) => { r.iso = self.recipe.iso.clone(); match r.validate() { Ok(()) => { if image_builder::has_code(&r) && r.programs != self.recipe.programs || r.kernel.custom != self.recipe.kernel.custom { self.code_trusted = false; } self.recipe = r; self.raw_error = None; self.status = "Recipe updated.".into(); } Err(e) => self.raw_error = Some(format!("{e:#}")) } }
                         Err(e) => self.raw_error = Some(format!("{e:#}")),
                     }
                 }
@@ -658,8 +1128,8 @@ impl App {
                 ui.add(egui::DragValue::new(&mut v.extra_disk_gb).range(0..=1024).suffix(" GB"));
                 muted(ui, "0 = none");
             });
-            ui.checkbox(&mut v.network, "Network card (reaches the internet through your computer)");
-            ui.checkbox(&mut v.acceleration, "Use hardware acceleration when possible (much faster)");
+            theme::switch(ui, &mut v.network, "Network card (reaches the internet through your computer)");
+            theme::switch(ui, &mut v.acceleration, "Use hardware acceleration when possible (much faster)");
         });
         let can_run = checks.qemu.is_some() && checks.firmware.is_some() && self.busy.is_none();
         ui.horizontal(|ui| {
@@ -679,7 +1149,7 @@ impl App {
             self.start_vm();
         }
         if self.recipe.kind == Kind::Iso && self.recipe.iso.is_some() && self.image.is_none() {
-            muted(ui, "The ISO boots in a test machine with an empty 16 GB virtual disk to install onto.");
+            muted(ui, &format!("The installer boots in a test machine with an empty {} GB virtual disk to install onto.", self.recipe.vm.disk_gb));
         }
         card(ui, "Snapshots", "A snapshot saves the test disk so you can go back to it later.", |ui| {
             ui.horizontal(|ui| {

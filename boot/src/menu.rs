@@ -94,6 +94,12 @@ pub fn choose(out: &mut Console, cfg: &Config) -> &'static str {
             }
         }
     }
+    // Anything but the default entry may skip the password rules of the default one.
+    if cfg.num("sec_menu", 0) == 1 && selected != (cfg.num("menu_default", 0) as usize).min(count - 1) {
+        out.clear();
+        let _ = core::fmt::Write::write_str(out, "This boot menu entry needs the password.\n");
+        crate::security::require(out, cfg);
+    }
     let (name_key, args_key) = entry_keys(selected);
     out.log(alloc::format!("OSKIT_MENU entry={selected} {}", cfg.str(name_key, "")).as_str());
     cfg.str(args_key, "")

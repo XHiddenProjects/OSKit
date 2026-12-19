@@ -3,6 +3,41 @@
 All notable changes to OSKit are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-18
+
+### Added
+- Choose the kind of existing operating system: Linux, Windows, macOS, Android / mobile or another one. OSKit gives plain advice for each (where to get the installer, Windows 11 security-chip workaround, macOS only on Apple hardware, phones need their maker's tools), suggests memory, processors and disk size, and sets up the test machine so each installer finds its disk and network card (SATA/NVMe and Intel network card for Windows and similar systems) and the mouse works. The size of the virtual disk is now a setting. OSKit does not download or include any of these systems.
+- Desktop for your own kernel: icons, a taskbar with a clock, windows, and your own apps that open a window with your text. Terminal, System info and About are always included. It is controlled with the keyboard and needs the firmware (not standalone mode). New "Desktop kernel" starting point.
+- Security page for the system you build:
+  - password asked before the system or desktop can be used (own kernel at start-up, Linux at the screen and the serial port), with a limit on wrong tries and a waiting time;
+  - optional password for every boot menu entry except the default;
+  - Linux hardening: hardened kernel parameters, hardened system settings (kernel addresses, debugging, SysRq, BPF, network), removal of wget, dd, mount and fdisk after start-up, and an option to turn off the serial-port shell;
+  - a security check that lists what is and is not protected, with plain-language warnings;
+  - new "Secure Linux" starting point.
+- Passwords are never stored: only a salted, repeatedly scrambled hash is kept in the recipe and the image.
+
+- OSKit Script: write custom kernel commands as code (variables, maths, `if`, `while`, `for`, `ask()`, `run`, colours, waiting, random numbers). OSKit checks the code as you type, lets you try it in the app, and compiles it into a small program the kernel runs without any extra memory, in every mode. Plain text commands still work.
+- Kernel: a blinking cursor, and copy and paste: Ctrl+C copies the line you are typing, Ctrl+X cuts it, Ctrl+V pastes, plus `copy` (last output, or `copy TEXT`) and `paste` commands.
+- Your own code in any language: a new Code page. Put programs of your own (C, C++, Rust, Go, Zig, or a ready-made file from any language) into a Linux system, or start your own UEFI boot program or kernel written in C, C++, Rust, Zig or any language that makes a UEFI file. OSKit compiles with the compilers already on your computer, never downloads one, and shows compiler messages in plain view. Your program starts after the boot screen, menu and password and receives the chosen menu entry.
+- The OSKit language (OSL): write a program once and OSKit turns it into C, C++, Rust, Go or Zig, then compiles it with the first compiler you have installed. It has numbers, true/false, text, functions, `if`, `while`, `for`, constants and built-in functions for text and input. Use it for programs inside a Linux system or for your own boot program (as C or C++ for UEFI). The Code page checks it as you type, shows the generated code in any of the languages (with a copy button) and has a built-in reference. New guide: `docs/LANGUAGE.md`. An automated test builds one program with every installed language and checks that the output is identical.
+- A new Desktop step in the sidebar to design the graphical desktop of your own OS: wallpaper colour or gradient, accent, text, taskbar and window colours, taskbar at the top or bottom, clock, text on the taskbar, key hints, icon size, switches for Terminal / System info / About, and up to 12 apps of your own that show text or run a kernel command, with a live preview. Linux and existing-OS recipes get a clear explanation and a shortcut to an own-kernel desktop.
+- A much more capable own kernel: command history (Up and Down), Tab completion, variables (`set X=5`, `$X`, `unset`), aliases, a memory disk (`ls`, `cat`, `write`, `append`, `rm`, `hexdump`, `source`) with files you can ship in the recipe, output redirection (`>` and `>>`), `lspci` (Intel/AMD), `uptime`, `date`, and arrow-key support in standalone mode. It works without any heap memory, so it also runs in standalone mode.
+- Imported recipes that contain program code must be read and approved before OSKit builds them (`oskit build recipe out --trust-code` for the command line).
+
+### Fixed
+- A custom command name with a space or other unusual character no longer produces a confusing error: names are cleaned as you type and the message names the command.
+- A harmless QEMU warning such as "Ignoring request for interrupt vector 0" is no longer reported as "The virtual machine stopped" when the machine was simply closed or shut down.
+
+### Changed
+- New modern look: switches instead of checkboxes, grouped sidebar with sections, rounded cards with soft shadows, and chips for status.
+- The desktop settings moved from the System page to the new Desktop step. The sidebar now has 12 steps.
+- The Boot menu, System and Security pages know about the new settings; the recipe format gained `security`, `os_family`, desktop and virtual disk fields (older recipes still open).
+
+### Security
+- New recipe fields are validated: the password salt and hash must be hex of the right length, tries and waiting time have limits, desktop app names and texts are limited.
+- Compilers run only when you build, only with fixed options (recipe text cannot add compiler flags), with a time limit, and never for recipe code you have not approved. Go builds run with downloads switched off.
+- `SECURITY.md` documents what the password does and does not protect (it is not disk encryption), the settings that run before the password is asked, and that a shared recipe can carry its author's password hash.
+
 ## [0.1.0] - 2026-12-18
 
 ### Fixed

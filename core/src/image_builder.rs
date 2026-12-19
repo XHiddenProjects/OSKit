@@ -88,6 +88,12 @@ pub fn linux_cmdline(r: &Recipe) -> String {
     if l.single_cpu {
         s.push_str(" maxcpus=1");
     }
+    if r.security.hardened_kernel {
+        s.push_str(" slab_nomerge init_on_alloc=1 init_on_free=1 page_alloc.shuffle=1 randomize_kstack_offset=on debugfs=off");
+        if r.arch == Arch::X86_64 {
+            s.push_str(" vsyscall=none pti=on");
+        }
+    }
     if !l.extra_parameters.trim().is_empty() {
         s.push(' ');
         s.push_str(l.extra_parameters.trim());
@@ -123,6 +129,17 @@ fn boot_config(r: &Recipe) -> String {
             lines.push(format!("menu{i}_args={}", one_line(&e.parameters)));
         }
     }
+    let sec = &r.security;
+    if sec.lock_menu {
+        lines.push("sec_menu=1".into());
+    }
+    if sec.password_required || sec.lock_menu {
+        lines.push(format!("sec_salt={}", sec.salt));
+        lines.push(format!("sec_hash={}", sec.hash));
+        lines.push(format!("sec_iter={}", crate::security::ITERATIONS));
+        lines.push(format!("sec_attempts={}", sec.max_attempts));
+        lines.push(format!("sec_lock={}", sec.lock_seconds));
+    }
     if r.kind == Kind::Linux {
         lines.push(format!("cmdline={}", linux_cmdline(r)));
     } else {
@@ -133,10 +150,51 @@ fn boot_config(r: &Recipe) -> String {
         lines.push(format!("commands={}", one_line(&k.commands.join(","))));
         lines.push(format!("hardware={}", if k.standalone { "standalone" } else { "compatible" }));
         lines.push(format!("text_scale={}", k.text_scale.clamp(1, 3)));
+        if sec.password_required {
+            lines.push("sec_login=1".into());
+        }
+        if k.custom.enabled && !k.standalone {
+            lines.push("custom=1".into());
+        }
+        if k.desktop && !k.standalone {
+            lines.push("desktop=1".into());
+            let t = &k.desktop_theme;
+            lines.push(format!("dk_wallpaper={}", hex(t.wallpaper)));
+            lines.push(format!("dk_wallpaper2={}", hex(t.wallpaper2)));
+            lines.push(format!("dk_gradient={}", u8::from(t.gradient)));
+            lines.push(format!("dk_text={}", hex(t.text)));
+            lines.push(format!("dk_accent={}", hex(t.accent)));
+            lines.push(format!("dk_taskbar={}", hex(t.taskbar)));
+            lines.push(format!("dk_window={}", hex(t.window)));
+            if !t.label.trim().is_empty() {
+                lines.push(format!("dk_label={}", one_line(&t.label)));
+            }
+            lines.push(format!("dk_clock={}", u8::from(t.clock)));
+            lines.push(format!("dk_hint={}", u8::from(t.hint)));
+            lines.push(format!("dk_top={}", u8::from(t.taskbar_top)));
+            lines.push(format!("dk_icons={}", t.icon_size.clamp(1, 3)));
+            lines.push(format!("dk_terminal={}", u8::from(t.terminal)));
+            lines.push(format!("dk_info={}", u8::from(t.system_info)));
+            lines.push(format!("dk_about={}", u8::from(t.about)));
+            lines.push(format!("app_count={}", k.desktop_apps.len().min(12)));
+            for (i, a) in k.desktop_apps.iter().take(12).enumerate() {
+                if !a.command.trim().is_empty() {
+                    lines.push(format!("app{i}_cmd={}", one_line(&a.command)));
+                }
+                lines.push(format!("app{i}_name={}", one_line(&a.name)));
+                lines.push(format!("app{i}_text={}", a.text.replace("\r\n", "\n").replace('\r', "").replace('\n', "\\n")));
+            }
+        }
+        for f in k.files.iter().take(12) {
+            lines.push(format!("file.{}={}", f.name, f.text.replace("\r\n", "\n").replace('\r', "").replace('\n', "\\n")));
+        }
         for c in &k.custom_commands {
             // A real line break would end the setting, so it is written as the two characters \n.
             let text = c.output.replace("\r\n", "\n").replace('\r', "").replace('\n', "\\n");
-            lines.push(format!("cmd.{}={}", c.name, text));
+            match crate::script::compile(&c.script) {
+                Ok(code) if !c.script.trim().is_empty() => lines.push(format!("script.{}={}", c.name, crate::script::to_hex(&code))),
+                _ => lines.push(format!("cmd.{}={}", c.name, text)),
+            }
         }
     }
     lines.join("\n") + "\n"
@@ -159,13 +217,16 @@ if [ -f /etc/network-on ]; then
 fi
 clear
 cat /etc/motd
+[ -f /etc/sysctl.sh ] && sh /etc/sysctl.sh
 [ -f /etc/startup.sh ] && sh /etc/startup.sh
+[ -f /etc/limit.sh ] && sh /etc/limit.sh
+SH="sh -l"; [ -f /etc/login.sh ] && SH="sh /etc/login.sh"
 for s in /dev/ttyS0 /dev/ttyAMA0; do
     if (echo OSKIT_READY > $s) 2>/dev/null; then
-        (while :; do setsid sh -c "exec sh -l <$s >$s 2>&1"; sleep 1; done) &
+        [ -f /etc/no-serial-shell ] || (while :; do setsid sh -c "exec $SH <$s >$s 2>&1"; sleep 1; done) &
     fi
 done
-while :; do setsid cttyhack sh -l </dev/tty1 >/dev/tty1 2>&1; sleep 1; done
+while :; do setsid cttyhack $SH </dev/tty1 >/dev/tty1 2>&1; sleep 1; done
 "#;
 
 const UDHCPC: &str = r#"#!/bin/sh
@@ -174,6 +235,64 @@ ip addr add "$ip/${mask:-24}" dev "$interface"
 [ -n "$router" ] && ip route add default via "${router%% *}"
 for d in $dns; do echo "nameserver $d"; done > /etc/resolv.conf
 "#;
+
+/// Asks for the password. The scrambling matches `security::hash_password`.
+const LOGIN: &str = r#"#!/bin/sh
+. /etc/security.conf
+tries=0
+while :; do
+    printf 'Password: '
+    stty -echo 2>/dev/null
+    IFS= read -r pw
+    stty echo 2>/dev/null
+    echo
+    h=$(printf '%s%s' "$SALT" "$pw" | sha256sum); h=${h%% *}
+    i=1
+    while [ "$i" -lt "$ITER" ]; do
+        h=$(printf '%s%s%s' "$h" "$SALT" "$pw" | sha256sum); h=${h%% *}
+        i=$((i + 1))
+    done
+    pw=
+    [ "$h" = "$HASH" ] && exec sh -l
+    tries=$((tries + 1))
+    echo "Wrong password."
+    if [ "$tries" -ge "$MAXTRY" ]; then
+        echo "Too many wrong tries. Please wait $LOCK seconds."
+        sleep "$LOCK"
+        tries=0
+    else
+        sleep 1
+    fi
+done
+"#;
+
+/// Restricts what programs can see and do.
+const SYSCTL: &str = r#"#!/bin/sh
+w() { [ -w "$1" ] && echo "$2" > "$1"; }
+w /proc/sys/kernel/kptr_restrict 2
+w /proc/sys/kernel/dmesg_restrict 1
+w /proc/sys/kernel/sysrq 0
+w /proc/sys/kernel/unprivileged_bpf_disabled 1
+w /proc/sys/kernel/yama/ptrace_scope 2
+w /proc/sys/kernel/kexec_load_disabled 1
+w /proc/sys/net/core/bpf_jit_harden 2
+w /proc/sys/net/ipv4/tcp_syncookies 1
+w /proc/sys/net/ipv4/conf/all/rp_filter 1
+w /proc/sys/net/ipv4/conf/default/rp_filter 1
+w /proc/sys/net/ipv4/conf/all/accept_redirects 0
+w /proc/sys/net/ipv4/conf/all/send_redirects 0
+w /proc/sys/net/ipv4/conf/all/accept_source_route 0
+w /proc/sys/net/ipv4/icmp_echo_ignore_broadcasts 1
+w /proc/sys/net/ipv6/conf/all/accept_redirects 0
+w /proc/sys/net/ipv6/conf/all/accept_source_route 0
+w /proc/sys/fs/protected_symlinks 1
+w /proc/sys/fs/protected_hardlinks 1
+w /proc/sys/fs/suid_dumpable 0
+:
+"#;
+
+/// Removes tools that move data or change drives, once the system is up.
+const LIMIT: &str = "#!/bin/sh\nrm -f /bin/wget /bin/dd /bin/fdisk /bin/insmod /bin/modprobe /bin/mount /bin/umount\n";
 
 const HELP: &str = r#"#!/bin/sh
 cat <<'END'
@@ -194,7 +313,7 @@ const APPLETS: &[&str] = &[
     "clear", "cat", "ls", "cp", "mv", "rm", "mkdir", "rmdir", "ln", "vi", "df", "du", "free", "top", "ps",
     "kill", "dmesg", "fdisk", "blkid", "grep", "sed", "awk", "find", "tar", "gzip", "head", "tail", "less",
     "more", "echo", "sleep", "setsid", "cttyhack", "date", "uname", "poweroff", "reboot", "halt", "sync",
-    "chmod", "chown", "id", "whoami", "pwd", "touch", "wc", "sort", "dd", "lsblk", "lsmod", "lspci", "lsusb",
+    "chmod", "chown", "stty", "sha256sum", "id", "whoami", "pwd", "touch", "wc", "sort", "dd", "lsblk", "lsmod", "lspci", "lsusb",
 ];
 
 /// What every shell reads at start: prompt, time zone and the recipe's environment.
@@ -210,7 +329,7 @@ fn profile(l: &crate::recipe::LinuxSettings) -> String {
     p
 }
 
-pub fn build_initramfs(r: &Recipe, busybox: &[u8], modules: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+pub fn build_initramfs(r: &Recipe, busybox: &[u8], modules: &[(String, Vec<u8>)], programs: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
     let l = &r.linux;
     let mut c = Cpio::default();
     for d in ["bin", "dev", "etc", "proc", "sys", "mnt", "tmp", "root", "modules"] {
@@ -220,6 +339,10 @@ pub fn build_initramfs(r: &Recipe, busybox: &[u8], modules: &[(String, Vec<u8>)]
     c.file("bin/busybox", 0o755, busybox);
     for a in APPLETS {
         c.symlink(&format!("bin/{a}"), "busybox");
+    }
+    for (name, bytes) in programs {
+        ensure!(!APPLETS.contains(&name.as_str()) && !["busybox", "help", "init"].contains(&name.as_str()), "The program name \"{name}\" is already used by a built-in Linux tool. Choose another name.");
+        c.file(&format!("bin/{name}"), 0o755, bytes);
     }
     // busybox has no built-in power-off without an init process, so force it.
     c.file("bin/help", 0o755, HELP.as_bytes());
@@ -235,6 +358,21 @@ pub fn build_initramfs(r: &Recipe, busybox: &[u8], modules: &[(String, Vec<u8>)]
     if !l.startup_script.trim().is_empty() {
         // Windows line endings would break the shell.
         c.file("etc/startup.sh", 0o755, l.startup_script.replace('\r', "").as_bytes());
+    }
+    let sec = &r.security;
+    if sec.password_required {
+        let conf = format!("SALT='{}'\nHASH='{}'\nITER={}\nMAXTRY={}\nLOCK={}\n", sec.salt, sec.hash, crate::security::ITERATIONS, sec.max_attempts, sec.lock_seconds);
+        c.file("etc/security.conf", 0o600, conf.as_bytes());
+        c.file("etc/login.sh", 0o755, LOGIN.as_bytes());
+    }
+    if sec.hardened_settings {
+        c.file("etc/sysctl.sh", 0o755, SYSCTL.as_bytes());
+    }
+    if sec.limit_tools {
+        c.file("etc/limit.sh", 0o755, LIMIT.as_bytes());
+    }
+    if !sec.serial_shell {
+        c.file("etc/no-serial-shell", 0o644, b"");
     }
     for (name, data) in modules {
         c.file(&format!("modules/{name}"), 0o644, data);
@@ -263,7 +401,7 @@ pub fn build_initramfs(r: &Recipe, busybox: &[u8], modules: &[(String, Vec<u8>)]
 }
 
 /// Every file that goes on the boot partition.
-fn collect_files(r: &Recipe, base: Option<&BasePack>) -> Result<Vec<(String, Vec<u8>)>> {
+fn collect_files(r: &Recipe, base: Option<&BasePack>, code: &Compiled) -> Result<Vec<(String, Vec<u8>)>> {
     let (efi_name, efi) = match r.arch {
         Arch::X86_64 => ("BOOTX64.EFI", BOOT_X64),
         Arch::Aarch64 => ("BOOTAA64.EFI", BOOT_AA64),
@@ -282,7 +420,10 @@ fn collect_files(r: &Recipe, base: Option<&BasePack>) -> Result<Vec<(String, Vec
         let base = base.context("Linux base files are required.")?;
         let busybox = std::fs::read(base.dir.join("busybox"))?;
         files.push(("oskit/vmlinuz".into(), std::fs::read(base.dir.join("vmlinuz"))?));
-        files.push(("oskit/initrd.img".into(), build_initramfs(r, &busybox, &base.modules()?)?));
+        files.push(("oskit/initrd.img".into(), build_initramfs(r, &busybox, &base.modules()?, &code.programs)?));
+    }
+    if let Some(k) = &code.kernel {
+        files.push(("oskit/custom.efi".into(), k.clone()));
     }
     Ok(files)
 }
@@ -387,14 +528,59 @@ fn write_gpt(out: &mut (impl Write + Seek), partition: &[u8], name: &str) -> Res
 }
 
 /// Builds the image for a Linux or kernel recipe. `progress` receives plain-language steps.
+/// Your own programs, ready to be placed into the image.
+#[derive(Default)]
+pub struct Compiled {
+    pub programs: Vec<(String, Vec<u8>)>,
+    pub kernel: Option<Vec<u8>>,
+}
+
+/// True when the recipe carries programs of any kind.
+pub fn has_code(r: &Recipe) -> bool {
+    !r.programs.is_empty() || (r.kernel.custom.enabled && r.kind == Kind::Kernel)
+}
+
+fn compile_code(r: &Recipe, trusted: bool, progress: &dyn Fn(&str)) -> Result<Compiled> {
+    use crate::recipe::Lang;
+    use crate::toolchain::{self, Target};
+    let mut out = Compiled::default();
+    if !has_code(r) {
+        return Ok(out);
+    }
+    ensure!(trusted, "This recipe contains program code. Review it on the Code page and approve it before building: compilers run on your computer.");
+    let get = |lang: Lang, source: &str, binary: &str, target: Target, what: &str| -> Result<Vec<u8>> {
+        if lang == Lang::Prebuilt {
+            Ok(base64::Engine::decode(&base64::engine::general_purpose::STANDARD, binary.trim())?)
+        } else {
+            toolchain::compile(lang, target, r.arch, source, progress).with_context(|| format!("Could not build {what}."))
+        }
+    };
+    if r.kind == Kind::Linux {
+        for p in &r.programs {
+            out.programs.push((p.name.clone(), get(p.lang, &p.source, &p.binary, Target::Linux, &format!("the program \"{}\"", p.name))?));
+        }
+    }
+    if r.kind == Kind::Kernel && r.kernel.custom.enabled {
+        let k = &r.kernel.custom;
+        out.kernel = Some(get(k.lang, &k.source, &k.binary, Target::Uefi, "your own boot program")?);
+    }
+    Ok(out)
+}
+
 pub fn build(r: &Recipe, out: &Path, progress: &dyn Fn(&str)) -> Result<()> {
+    build_with(r, out, progress, false)
+}
+
+/// `trusted` says the person has reviewed and approved any program code in the recipe.
+pub fn build_with(r: &Recipe, out: &Path, progress: &dyn Fn(&str), trusted: bool) -> Result<()> {
     r.validate()?;
     if r.kind == Kind::Iso {
         bail!("An imported ISO is already bootable; there is nothing to build.");
     }
+    let code = compile_code(r, trusted, progress)?;
     progress("Collecting files");
     let base = if r.kind == Kind::Linux { Some(BasePack::find(r.arch)?) } else { None };
-    let files = collect_files(r, base.as_ref())?;
+    let files = collect_files(r, base.as_ref(), &code)?;
     let content: u64 = files.iter().map(|f| f.1.len() as u64).sum();
     // FAT32 needs at least 65525 clusters; leave some free room as well.
     let auto = (content + content / 8 + (16 << 20)).max(48 << 20).next_multiple_of(1 << 20);
@@ -464,7 +650,7 @@ mod tests {
         let mut r = Recipe::default();
         r.linux.environment = "EDITOR=vi\nGREETING=it's me".into();
         r.linux.files = vec![crate::recipe::ExtraFile { path: "/opt/tools/hello.sh".into(), content: "#!/bin/sh\necho hi\n".into() }];
-        let cpio = build_initramfs(&r, b"bb", &[]).unwrap();
+        let cpio = build_initramfs(&r, b"bb", &[], &[]).unwrap();
         let mut raw = Vec::new();
         flate2::read::GzDecoder::new(&cpio[..]).read_to_end(&mut raw).unwrap();
         let text = String::from_utf8_lossy(&raw);
@@ -474,10 +660,75 @@ mod tests {
         let mut k = Recipe { kind: Kind::Kernel, ..Recipe::default() };
         k.menu.enabled = true;
         k.menu.entries = crate::recipe::BootMenu::suggested(Kind::Kernel);
-        k.kernel.custom_commands = vec![crate::recipe::CustomCommand { name: "hi".into(), output: "line1\nline2".into() }];
+        k.kernel.custom_commands = vec![crate::recipe::CustomCommand { name: "hi".into(), output: "line1\nline2".into(), script: String::new() }];
         let cfg = boot_config(&k);
         assert!(cfg.contains("menu_count=3\n") && cfg.contains("menu1_args=sysinfo; cpu\n"));
         assert!(cfg.contains("cmd.hi=line1\\nline2\n"), "{cfg}");
+    }
+
+    #[test]
+    fn security_settings_reach_the_system() {
+        let mut r = Recipe::default();
+        r.security.hardened_kernel = true;
+        r.security.lock_menu = true;
+        r.menu.enabled = true;
+        r.menu.entries = crate::recipe::BootMenu::suggested(Kind::Linux);
+        r.set_password("correct horse battery").unwrap();
+        let cmd = linux_cmdline(&r);
+        assert!(cmd.contains("init_on_alloc=1") && cmd.contains("slab_nomerge"));
+        let cfg = boot_config(&r);
+        assert!(cfg.contains("sec_menu=1") && cfg.contains(&format!("sec_hash={}", r.security.hash)));
+        assert!(!cfg.contains("correct horse"));
+        let gz = build_initramfs(&r, b"bb", &[], &[]).unwrap();
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&gz[..]), &mut raw).unwrap();
+        let text = String::from_utf8_lossy(&raw);
+        assert!(text.contains("etc/login.sh") && text.contains("etc/security.conf"));
+        assert!(!text.contains("correct horse"));
+    }
+
+    #[test]
+    fn scripts_are_compiled_into_the_config() {
+        let mut r = Recipe::default();
+        r.kind = Kind::Kernel;
+        r.kernel.custom_commands = vec![crate::recipe::CustomCommand { name: "sum".into(), output: String::new(), script: "print 1 + 2".into() }];
+        r.validate().unwrap();
+        let cfg = boot_config(&r);
+        let hex = cfg.lines().find_map(|l| l.strip_prefix("script.sum=")).expect("script line");
+        let bytes: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        assert_eq!(crate::script::simulate(&bytes, &[], &[]).unwrap(), "3\n");
+        r.kernel.custom_commands[0].script = "print (".into();
+        assert!(r.validate().unwrap_err().to_string().contains("sum"));
+        r.kernel.custom_commands[0].script = "print 1".into();
+        r.kernel.custom_commands.push(r.kernel.custom_commands[0].clone());
+        assert!(r.validate().is_err(), "duplicate names");
+    }
+
+    #[test]
+    fn program_code_needs_approval_and_valid_names() {
+        use crate::recipe::{Lang, Program};
+        let mut r = Recipe::default();
+        r.programs = vec![Program { name: "hello".into(), lang: Lang::C, source: "int main(){}".into(), binary: String::new() }];
+        r.validate().unwrap();
+        let out = std::env::temp_dir().join("oskit-approval-test.img");
+        let err = build(&r, &out, &|_| {}).unwrap_err().to_string();
+        assert!(err.contains("approve"), "{err}");
+        for bad in ["", "a b", "../x", ".hidden", "x/y"] {
+            r.programs[0].name = bad.into();
+            assert!(r.validate().is_err(), "{bad:?}");
+        }
+        r.programs[0].name = "ls".into();
+        assert!(build_initramfs(&r, b"bb", &[], &[("ls".into(), vec![1])]).is_err(), "built-in tool names are protected");
+    }
+
+    #[test]
+    fn desktop_is_written_for_the_kernel() {
+        let mut r = Recipe::default();
+        r.kind = Kind::Kernel;
+        r.kernel.desktop = true;
+        r.kernel.desktop_apps = vec![crate::recipe::DesktopApp { name: "Notes".into(), text: "a\nb".into(), command: String::new() }];
+        let cfg = boot_config(&r);
+        assert!(cfg.contains("desktop=1") && cfg.contains("app0_name=Notes") && cfg.contains("app0_text=a\\nb"));
     }
 
     #[test]

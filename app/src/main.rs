@@ -20,8 +20,8 @@ fn main() -> eframe::Result<()> {
             }
             return Ok(());
         }
-        Some("build") if args.len() == 3 => {
-            let r = Recipe::import(&PathBuf::from(&args[1])).and_then(|r| image_builder::build(&r, &PathBuf::from(&args[2]), &|s| println!("{s}")));
+        Some("build") if args.len() == 3 || args.len() == 4 => {
+            let r = Recipe::import(&PathBuf::from(&args[1])).and_then(|r| image_builder::build_with(&r, &PathBuf::from(&args[2]), &|s| println!("{s}"), args.get(3).map(String::as_str) == Some("--trust-code")));
             if let Err(e) = r {
                 eprintln!("{e:#}");
                 std::process::exit(1);

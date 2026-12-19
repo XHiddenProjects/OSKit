@@ -5,8 +5,8 @@ use uefi::boot;
 use uefi::proto::console::gop::{GraphicsOutput, PixelFormat};
 
 const CH: usize = 16;
-const CW: usize = get_raster_width(FontWeight::Regular, RasterHeight::Size16);
-const LINE: usize = CH + 2;
+pub const CW: usize = get_raster_width(FontWeight::Regular, RasterHeight::Size16);
+pub const LINE: usize = CH + 2;
 const MARGIN: usize = 16;
 
 pub struct Screen {
@@ -111,6 +111,18 @@ impl Screen {
             self.rect(0, 0, self.w, self.h, self.bg);
             self.y = 0;
         }
+    }
+
+    /// Draws or erases the text cursor (a block) at the current position.
+    pub fn cursor(&mut self, on: bool) {
+        let sc = self.scale;
+        let cols = (self.w - 2 * MARGIN) / (CW * sc);
+        if self.x >= cols {
+            return;
+        }
+        let (px, py) = (MARGIN + self.x * CW * sc, MARGIN + self.y * LINE * sc);
+        let color = if on { self.fg } else { self.bg };
+        self.rect(px, py + 2 * sc, CW * sc, (LINE - 4) * sc, color);
     }
 
     pub fn put(&mut self, c: char) {

@@ -1,6 +1,10 @@
 pub mod cpio;
 pub mod image_builder;
+pub mod osl;
 pub mod recipe;
+pub mod script;
+pub mod security;
+pub mod toolchain;
 pub mod usb;
 pub mod vm;
 

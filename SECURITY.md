@@ -18,7 +18,7 @@ We will credit you in the release notes unless you prefer to stay anonymous.
 
 ## Supported versions
 
-Only the latest release receives security fixes while OSKit is on 0.x (currently **0.1.0**). Older versions should be updated.
+Only the latest release receives security fixes while OSKit is on 0.x (currently **0.2.0**). Older versions should be updated.
 
 ## What counts as a security issue
 
@@ -28,6 +28,8 @@ OSKit writes to disks and runs files that may come from other people, so these a
 |---|---|
 | **USB writing** (`core/src/usb.rs`) | Offering or writing to a drive that is not a removable/USB drive, such as a system disk; skipping the confirmation; writing the wrong device. |
 | **Shared recipes** (`core/src/recipe.rs`) | A recipe that reads or writes files outside OSKit's folders, runs something on the host, or overrides settings it should not (a recipe's ISO path is deliberately ignored on import). |
+| **Passwords and hardening** (`core/src/security.rs`, the login script in `core/src/image_builder.rs`, `boot/src/security.rs`) | A way to get past the password prompt, to learn the password from a recipe or an image, to lock someone out through a shared recipe, or a hardening option that does not do what the Security page says. |
+| **Your own code** (`core/src/toolchain.rs`, `core/src/script.rs`) | A recipe that makes OSKit run a compiler with options it should not, read files it should not, or build code you did not approve; or an OSKit Script that crashes or hangs the kernel. |
 | **Image building** (`core/src/image_builder.rs`) | Text in a recipe (title, welcome message, ...) that can change boot settings, escape the image, or corrupt it. |
 | **Privilege handling** | Weaknesses in how OSKit asks for administrator rights (`pkexec`, `osascript`, PowerShell). |
 | **Bundled Linux parts** (`base/`) | The Linux kernel, drivers and BusyBox inside the systems OSKit builds come from **Ubuntu** packages (the release of the build server). A known flaw in one of them that affects OSKit systems, or an out-of-date copy in a release, is worth reporting. |
@@ -53,7 +55,12 @@ OSKit writes to disks and runs files that may come from other people, so these a
 * A recipe can contain **extra files**, **environment variables**, **custom commands** and **boot menu entries** (kernel parameters or commands). They are written into, or run inside, the system you build, never on your computer. Extra file paths are checked when a recipe is validated and the sizes of every field are limited, but treat all of it as code and content from its author.
 * A recipe can contain a **start-up script**. It runs inside the *virtual machine or USB system you build*, not on your computer, but it is still code: only import recipes from people you trust.
 * The boot program is **not signed**, so it does not start with Secure Boot turned on. This is documented, not a vulnerability.
-* The Linux systems OSKit builds have a root shell and no password. They are meant for testing and personal use, not for servers.
+* Security options for the systems you build (Security page): a **password**, a **password for boot menu entries**, a **hardened kernel**, **hardened settings** and **removed tools**. The password is stored only as a salted SHA-256 hash that is scrambled 1000 times. That slows guessing but is much weaker than a purpose-built password hash, so use a long password. It controls who can use the running system and is **not disk encryption**: anyone with the USB stick or image can read its files, and the hash is in the image. The start-up script runs before the password is asked. A shared recipe can carry its author's password hash: import recipes only from people you trust, and set your own password.
+* Without a password, the Linux systems OSKit builds have a root shell. Turn on the Security options for anything other people can reach. They are meant for testing and personal use, not for servers.
+* **Your own code.** The Code page runs compilers that are already installed on your computer (clang, gcc, zig, rustc, go). Building a recipe that contains program code compiles that code on your machine, and the programs then run with full rights inside the system you build. OSKit asks you to approve code from imported recipes, uses fixed compiler options, stops a compiler after 3 minutes and limits sizes, but compilers are not a sandbox: a source file can include files from your computer (for example with `#include`) and they would end up in the image. Read code before approving it.
+* OSKit Script commands run inside the kernel's own small interpreter with limits (steps, stack, variables, size) and can be stopped with Ctrl+C. They can run other kernel commands, so treat a shared recipe's commands like any other code.
+* The desktop of an own kernel is a simple keyboard-controlled screen, not a multi-user system. It does not isolate its apps.
+* For an **existing OS** (Windows, Linux, Android, macOS, others) OSKit only starts the installer you provide in a virtual machine or copies it to a USB stick. It does not download, include or change that software, and its security is up to that system.
 * The macOS app is not code-signed or notarised yet.
 
 ## Staying safe as a user
@@ -61,3 +68,9 @@ OSKit writes to disks and runs files that may come from other people, so these a
 * Download OSKit only from this repository's Releases page.
 * Check the drive name and size shown before you type ERASE.
 * Test in the virtual machine before writing to a USB stick.
+
+## The OSKit language and kernel files
+
+* OSL code is turned into C, C++, Rust, Go or Zig by OSKit itself and compiled with the same fixed compiler options, time limit and approval rule as any other program code. Texts in the source cannot add compiler options: they are written as escaped literals.
+* Kernel files, desktop apps and their commands are plain data in the recipe. An imported recipe can start a desktop app that runs a kernel command: review them like custom commands.
+* The kernel's memory disk is not protected storage: anyone at the keyboard can read it and it is gone after a restart. Do not put secrets in it.

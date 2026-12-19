@@ -5,13 +5,17 @@
 extern crate alloc;
 
 mod config;
+mod desktop;
 mod console;
 mod hw;
 mod linux;
 mod menu;
 mod screen;
+mod script;
+mod security;
 mod shell;
 mod splash;
+mod state;
 
 use alloc::vec::Vec;
 use config::Config;
@@ -19,7 +23,7 @@ use console::Console;
 use uefi::fs::FileSystem;
 use uefi::mem::memory_map::{MemoryMap, MemoryType};
 use uefi::prelude::*;
-use uefi::{boot, CString16};
+use uefi::{boot, system, CString16};
 
 fn read_file(name: &str) -> Option<Vec<u8>> {
     let fs = boot::get_image_file_system(boot::image_handle()).ok()?;
@@ -49,7 +53,7 @@ fn main() -> Status {
     // The firmware would otherwise reboot the machine after five minutes.
     let _ = boot::set_watchdog_timer(0, 0x10000, None);
 
-    let mut out = Console { screen: None, standalone: false };
+    let mut out = Console::new();
     let Some(cfg) = read_file("\\oskit\\config.txt").map(|b| Config::parse(&b)) else {
         out.log("OSKIT_ERROR config.txt is missing");
         boot::stall(core::time::Duration::from_secs(10));
@@ -99,5 +103,38 @@ fn main() -> Status {
         boot::memory_map(MemoryType::LOADER_DATA).map(|m| usable(&m)).unwrap_or(0)
     };
 
-    shell::run(&mut out, &cfg, &shell::Machine { usable_mib }, chosen)
+    if cfg.num("sec_login", 0) == 1 {
+        security::require(&mut out, &cfg);
+        out.clear();
+    }
+    if cfg.num("custom", 0) == 1 && !out.standalone {
+        match read_file("\\oskit\\custom.efi") {
+            Some(image) => {
+                out.log("OSKIT_CUSTOM_START");
+                // Opening the screen exclusively switched the firmware's text console off;
+                // give it back so the program's text appears.
+                if let Ok(h) = boot::get_handle_for_protocol::<uefi::proto::console::gop::GraphicsOutput>() {
+                    let _ = boot::connect_controller(h, &[], None, true);
+                }
+                // Give the program a clean firmware console to write to.
+                system::with_stdout(|o| {
+                    let _ = o.set_color(uefi::proto::console::text::Color::White, uefi::proto::console::text::Color::Black);
+                    let _ = o.clear();
+                    let _ = o.enable_cursor(true);
+                });
+                if let Err(e) = linux::start_custom(&image, chosen) {
+                    out.log(alloc::format!("OSKIT_CUSTOM_ERROR {:?}", e.status()).as_str());
+                }
+                // The program may have used the console; start from a clean screen.
+                out.log("OSKIT_CUSTOM_RETURNED");
+                out.clear();
+            }
+            None => out.log("OSKIT_CUSTOM_ERROR custom.efi is missing"),
+        }
+    }
+    let machine = shell::Machine { usable_mib };
+    if cfg.num("desktop", 0) == 1 && !out.standalone && out.screen.is_some() {
+        desktop::run(&mut out, &cfg, &machine, chosen);
+    }
+    shell::run(&mut out, &cfg, &machine, chosen)
 }

@@ -118,11 +118,16 @@ pub struct Options {
     pub acceleration: bool,
     /// A second, empty disk (see `Session::extra_disk`).
     pub extra_disk: Option<PathBuf>,
+    /// Use devices every installer has drivers for (SATA/NVMe disk, Intel network card),
+    /// needed by Windows and other systems that do not know the faster virtual ones.
+    pub compat: bool,
+    /// Add a mouse/touch pointer (needed by graphical systems).
+    pub pointer: bool,
 }
 
 impl Options {
     pub fn new(arch: Arch, memory_mb: u32, cpus: u8, log: PathBuf) -> Options {
-        Options { arch, memory_mb, cpus, headless: false, log, qmp_port: None, cdrom: None, network: true, acceleration: true, extra_disk: None }
+        Options { arch, memory_mb, cpus, headless: false, log, qmp_port: None, cdrom: None, network: true, acceleration: true, extra_disk: None, compat: false, pointer: false }
     }
 }
 
@@ -171,6 +176,12 @@ impl Vm {
             Arch::Aarch64 => a.extend(["-machine", "virt", "-cpu", if accel == "tcg" { "max" } else { "host" },
                 "-device", "virtio-gpu-pci", "-device", "qemu-xhci", "-device", "usb-kbd"].map(String::from)),
         }
+        if o.pointer {
+            if o.arch == Arch::X86_64 {
+                a.extend(["-device", "qemu-xhci"].map(String::from));
+            }
+            a.extend(["-device", "usb-tablet"].map(String::from));
+        }
         // On Intel/AMD the virtual keyboard is a classic PS/2 one, like most real PCs
         // offer, so the standalone kernel (which has no USB driver) can read it too.
         if vars.is_file() {
@@ -181,17 +192,34 @@ impl Vm {
             a.extend(["-bios".into(), fw.display().to_string()]);
         }
         if let Some(d) = disk {
-            a.extend(["-drive".into(), format!("if=virtio,format=qcow2,file={}", q(d))]);
+            if o.compat {
+                a.extend(["-drive".into(), format!("if=none,id=hd0,format=qcow2,file={}", q(d))]);
+                a.extend(["-device", "nvme,drive=hd0,serial=oskit0,bootindex=1"].map(String::from));
+            } else {
+                a.extend(["-drive".into(), format!("if=virtio,format=qcow2,file={}", q(d))]);
+            }
         }
         if let Some(iso) = &o.cdrom {
             a.extend(["-drive".into(), format!("if=none,id=cd,media=cdrom,readonly=on,file={}", q(iso))]);
-            a.extend(["-device", "virtio-scsi-pci,id=scsi", "-device", "scsi-cd,drive=cd,bootindex=0"].map(String::from));
+            if !o.compat {
+                a.extend(["-device", "virtio-scsi-pci,id=scsi", "-device", "scsi-cd,drive=cd,bootindex=0"].map(String::from));
+            } else if o.arch == Arch::X86_64 {
+                a.extend(["-device", "ide-cd,drive=cd,bootindex=0"].map(String::from));
+            } else {
+                a.extend(["-device", "usb-storage,drive=cd,bootindex=0"].map(String::from));
+            }
         }
         if o.network {
-            a.extend(["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"].map(String::from));
+            let nic = if o.compat { "e1000e" } else { "virtio-net-pci" };
+            a.extend(["-netdev".to_string(), "user,id=n0".to_string(), "-device".to_string(), format!("{nic},netdev=n0")]);
         }
         if let Some(extra) = &o.extra_disk {
-            a.extend(["-drive".into(), format!("if=virtio,format=qcow2,file={}", q(extra))]);
+            if o.compat {
+                a.extend(["-drive".into(), format!("if=none,id=hd1,format=qcow2,file={}", q(extra))]);
+                a.extend(["-device", "nvme,drive=hd1,serial=oskit1"].map(String::from));
+            } else {
+                a.extend(["-drive".into(), format!("if=virtio,format=qcow2,file={}", q(extra))]);
+            }
         }
         a.extend(["-serial".into(), format!("file:{}", q(&o.log))]);
         a.extend(["-display".into(), if o.headless { "none".into() } else { default_display().into() }]);
@@ -204,7 +232,8 @@ impl Vm {
         Ok(Vm { child, log: o.log.clone(), qmp_port: o.qmp_port, _vars: vars })
     }
 
-    /// What QEMU complained about, once it has stopped.
+    /// What QEMU complained about, once it has stopped. QEMU prints harmless
+    /// "warning:" lines (for example about interrupt vectors); those are left out.
     pub fn error_text(&mut self) -> String {
         let mut text = String::new();
         if !self.is_running() {
@@ -212,7 +241,12 @@ impl Vm {
                 let _ = e.read_to_string(&mut text);
             }
         }
-        text
+        text.lines().filter(|l| !l.contains("warning:") && !l.trim().is_empty()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// True when QEMU stopped with an error code (not when the guest simply shut down or the window was closed).
+    pub fn failed(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(Some(s)) if !s.success())
     }
 
     pub fn is_running(&mut self) -> bool {
@@ -274,19 +308,35 @@ impl Vm {
         Ok(())
     }
 
+    /// Presses several keys together, e.g. `["ctrl", "c"]`.
+    pub fn send_chord(&self, keys: &[&str]) -> Result<()> {
+        let list: Vec<_> = keys.iter().map(|k| serde_json::json!({"type": "qcode", "data": k})).collect();
+        self.qmp("send-key", serde_json::json!({ "keys": list }))?;
+        Ok(())
+    }
+
     pub fn send_text(&self, text: &str) -> Result<()> {
         for c in text.chars() {
-            let key = match c {
-                'a'..='z' | '0'..='9' => c.to_string(),
-                ' ' => "spc".into(),
-                '\n' => "ret".into(),
-                '+' => "kp_add".into(),
-                '-' => "minus".into(),
-                '*' => "kp_multiply".into(),
-                '/' => "slash".into(),
+            let keys: Vec<String> = match c {
+                'a'..='z' | '0'..='9' => vec![c.to_string()],
+                'A'..='Z' => vec!["shift".into(), c.to_ascii_lowercase().to_string()],
+                ' ' => vec!["spc".into()],
+                '\n' => vec!["ret".into()],
+                '+' => vec!["kp_add".into()],
+                '-' => vec!["minus".into()],
+                '*' => vec!["kp_multiply".into()],
+                '/' => vec!["slash".into()],
+                '=' => vec!["equal".into()],
+                '.' => vec!["dot".into()],
+                ',' => vec!["comma".into()],
+                ';' => vec!["semicolon".into()],
+                '$' => vec!["shift".into(), "4".into()],
+                '>' => vec!["shift".into(), "dot".into()],
+                '_' => vec!["shift".into(), "minus".into()],
                 _ => continue,
             };
-            self.qmp("send-key", serde_json::json!({"keys": [{"type": "qcode", "data": key}]}))?;
+            let list: Vec<_> = keys.iter().map(|k| serde_json::json!({"type": "qcode", "data": k})).collect();
+            self.qmp("send-key", serde_json::json!({ "keys": list }))?;
             std::thread::sleep(Duration::from_millis(60));
         }
         Ok(())
