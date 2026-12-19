@@ -1607,7 +1607,8 @@ mod tests {
 
     #[test]
     fn the_examples_in_the_guide_are_valid() {
-        let doc = include_str!("../../docs/LANGUAGE.md");
+        // Windows may have turned the line breaks into \r\n.
+        let doc = include_str!("../../docs/LANGUAGE.md").replace("\r\n", "\n");
         let mut n = 0;
         for block in doc.split("```").skip(1).step_by(2) {
             if block.starts_with("\nfn ") || block.starts_with("\nconst ") {

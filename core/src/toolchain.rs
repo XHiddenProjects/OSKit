@@ -156,6 +156,10 @@ pub fn install_hint(lang: Lang, target: Target) -> &'static str {
 
 /// Whether a compiler for this language is installed.
 pub fn available(lang: Lang, target: Target, arch: Arch) -> bool {
+    // Boot programs in C/C++ also need the LLVM linker (lld-link), which is a separate install.
+    if target == Target::Uefi && matches!(lang, Lang::C | Lang::Cpp) && on_path("lld-link").is_none() {
+        return false;
+    }
     if lang == Lang::Osl {
         return osl_backends(target).iter().any(|b| available(*b, target, arch));
     }
@@ -258,6 +262,9 @@ pub fn compile(lang: Lang, target: Target, arch: Arch, source: &str, progress: &
     let mut tried_any = false;
     for plan in &candidates {
         let Some(tool) = on_path(plan.tool) else { continue };
+        if target == Target::Uefi && matches!(lang, Lang::C | Lang::Cpp) && on_path("lld-link").is_none() {
+            bail!("clang was found but the LLVM linker (lld-link) was not. {}", install_hint(lang, target));
+        }
         tried_any = true;
         progress(&format!("Compiling {} with {}", lang.label(), plan.tool));
         let _ = std::fs::remove_file(dir.join(out_name));
