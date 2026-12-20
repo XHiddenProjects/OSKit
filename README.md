@@ -34,6 +34,15 @@ The own kernel is a small but real command-line system: history (Up/Down), Tab c
 
 You need [QEMU](https://qemu.org) for step 9 (`brew install qemu`, `winget install SoftwareFreedomConservancy.QEMU`, or your Linux package manager).
 
+## QEMU and compilers
+
+OSKit tests systems in QEMU and compiles your own code with the compilers on your computer. You do not have to find them yourself:
+
+* **Windows setup program** – leave "Download and install QEMU ... " ticked (uses winget).
+* **Debian / Ubuntu `.deb`, Fedora / openSUSE `.rpm`** – the packages recommend QEMU, firmware, clang, lld, gcc, Go and rustup, so your package manager installs them with OSKit.
+* **macOS `.dmg`** – double-click `Install tools.command` (uses Homebrew, asks first).
+* **Any install, any time** – the *Tools OSKit uses* card on the Start page lists what is missing and installs it after you approve the exact commands.
+
 ## What is built
 * `boot/` – UEFI boot program + the OSKit kernel (`no_std` Rust, x86_64 and aarch64): boot screen, command line, own serial/PS2 drivers in standalone mode, Linux loader.
 * `core/` – recipes, disk-image builder (GPT + FAT32), initramfs writer, QEMU control, USB writer.

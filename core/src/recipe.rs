@@ -40,13 +40,13 @@ impl Arch {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Lang {
-    #[default]
     C,
     Cpp,
     Rust,
     Zig,
     Go,
     /// The OSKit language: one program that becomes C, C++, Rust, Go or Zig.
+    #[default]
     Osl,
     /// A finished file made elsewhere, in any language that can make the right kind of program.
     Prebuilt,
@@ -276,10 +276,52 @@ pub struct DesktopApp {
     pub command: String,
 }
 
+/// The overall arrangement of the desktop.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DesktopLayout {
+    /// Icons on the desktop and a bar with clock (laptop and desktop computers).
+    #[default]
+    Taskbar,
+    /// A slim top bar and a floating dock of apps.
+    Dock,
+    /// A list of apps on the left and a big clock.
+    Sidebar,
+    /// Status bar, app grid and navigation bar (phones and tablets).
+    Mobile,
+}
+
+impl DesktopLayout {
+    pub const ALL: [DesktopLayout; 4] = [DesktopLayout::Taskbar, DesktopLayout::Dock, DesktopLayout::Sidebar, DesktopLayout::Mobile];
+    pub fn key(self) -> &'static str {
+        match self {
+            DesktopLayout::Taskbar => "taskbar",
+            DesktopLayout::Dock => "dock",
+            DesktopLayout::Sidebar => "sidebar",
+            DesktopLayout::Mobile => "mobile",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            DesktopLayout::Taskbar => "Taskbar (Windows, Linux, ChromeOS style)",
+            DesktopLayout::Dock => "Dock (macOS style)",
+            DesktopLayout::Sidebar => "Sidebar (launcher on the left)",
+            DesktopLayout::Mobile => "Mobile (Android, iOS style: phone and tablet)",
+        }
+    }
+}
+
 /// Look and layout of the kernel's desktop.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct DesktopTheme {
+    pub layout: DesktopLayout,
+    /// 0 square, 1 slightly rounded, 2 very rounded.
+    pub corners: u8,
+    /// Window buttons on the left (macOS style) instead of the right.
+    pub controls_left: bool,
+    /// Memory and chip type in the corner.
+    pub tray: bool,
     pub wallpaper: [u8; 3],
     pub wallpaper2: [u8; 3],
     pub gradient: bool,
@@ -302,6 +344,10 @@ pub struct DesktopTheme {
 impl Default for DesktopTheme {
     fn default() -> Self {
         DesktopTheme {
+            layout: DesktopLayout::Taskbar,
+            corners: 1,
+            controls_left: false,
+            tray: true,
             wallpaper: [16, 24, 40],
             wallpaper2: [40, 70, 140],
             gradient: true,
@@ -579,8 +625,9 @@ impl Recipe {
                 f.name
             );
             ensure!(self.kernel.files.iter().filter(|o| o.name == f.name).count() == 1, "Two kernel files are called \"{}\".", f.name);
-            ensure!(f.text.len() <= 500 && f.text.is_ascii(), "The text of the file \"{}\" must be plain English letters and at most 500 characters.", f.name);
+            ensure!(f.text.len() <= 2000 && f.text.is_ascii(), "The text of the file \"{}\" must be plain English letters and at most 2000 characters.", f.name);
         }
+        ensure!(self.kernel.desktop_theme.corners <= 2, "The desktop corners must be 0, 1 or 2.");
         ensure!((1..=3).contains(&self.kernel.desktop_theme.icon_size), "The desktop icon size must be 1, 2 or 3.");
         ensure!(self.kernel.desktop_theme.label.chars().count() <= 24 && !self.kernel.desktop_theme.label.contains(['\n', '\r']), "The taskbar text can be at most 24 characters on one line.");
         for a in &self.kernel.desktop_apps {

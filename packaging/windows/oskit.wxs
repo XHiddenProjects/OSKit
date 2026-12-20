@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Windows installer. Build: wix build -arch x64 -d Version=0.2.0 -d SourceDir=<folder with oskit.exe and base\> oskit.wxs -->
+<!-- Windows installer. Build: wix build -arch x64 -d Version=0.3.0 -d SourceDir=<folder with oskit.exe and base\> oskit.wxs -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="OSKit" Manufacturer="XHiddenProjects" Version="$(var.Version)"
            UpgradeCode="6f4b9d52-3a1e-4c7b-9a58-2d0e6b7c41f3" Scope="perMachine">

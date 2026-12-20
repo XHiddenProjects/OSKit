@@ -76,15 +76,18 @@ fn read_password(out: &mut Console, buf: &mut [u8; 128]) -> usize {
 
 /// Asks until the right password is typed. After too many wrong tries people must wait.
 pub fn require(out: &mut Console, cfg: &Config) {
-    let (salt, want) = (cfg.get("sec_salt").unwrap_or_default(), cfg.get("sec_hash").unwrap_or_default());
-    if want.len() != 64 || salt.is_empty() {
+    let settings = match (cfg.get("sec_salt"), cfg.get("sec_hash")) {
+        (Some(salt), Some(want)) if want.len() == 64 && !salt.is_empty() => Some((salt, want)),
+        _ => None,
+    };
+    let Some((salt, want)) = settings else {
         // A locked system without a usable password would lock everyone out forever;
         // the builder never writes this, so refuse to continue rather than open up.
         let _ = writeln!(out, "The password settings are damaged. Rebuild the system.");
         loop {
             core::hint::spin_loop();
         }
-    }
+    };
     let rounds = cfg.num("sec_iter", 1000).clamp(1, 100_000);
     let (max, lock) = (cfg.num("sec_attempts", 3).max(1), cfg.num("sec_lock", 10));
     let mut tries = 0;
@@ -92,10 +95,12 @@ pub fn require(out: &mut Console, cfg: &Config) {
         let _ = out.write_str("Password: ");
         let mut buf = [0u8; 128];
         let n = read_password(out, &mut buf);
-        let given = hash(salt, core::str::from_utf8(&buf[..n]).unwrap_or(""), rounds);
+        // Only printable characters are accepted while typing, so this is always text;
+        // anything else counts as a wrong password.
+        let given = core::str::from_utf8(&buf[..n]).ok().map(|typed| hash(salt, typed, rounds));
         buf.fill(0);
-        let diff = given.iter().zip(want.as_bytes()).fold(0u8, |d, (a, b)| d | (a ^ b));
-        if diff == 0 {
+        let right = given.is_some_and(|g| g.iter().zip(want.as_bytes()).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0);
+        if right {
             out.log("OSKIT_UNLOCKED");
             return;
         }

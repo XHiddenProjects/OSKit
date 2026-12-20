@@ -35,10 +35,9 @@ pub fn new_salt() -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let local = 0u8;
     let stack = &local as *const u8 as usize;
+    // The operating system's random source (works on Windows, macOS and Linux).
     let mut extra = [0u8; 16];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        let _ = std::io::Read::read_exact(&mut f, &mut extra);
-    }
+    let _ = getrandom::fill(&mut extra);
     let seed = format!("{nanos}-{}-{stack}-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed), hex(&extra));
     sha(&[&seed])[..32].to_string()
 }

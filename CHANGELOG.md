@@ -3,6 +3,28 @@
 All notable changes to OSKit are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-20
+
+### Added
+- Install QEMU and the compilers from OSKit: a new "Tools OSKit uses" card on the Start page shows what is installed and what is missing, and installs the rest with winget, Homebrew, apt, dnf, pacman or zypper. It shows the exact commands first and runs them only after you approve; your computer asks for the administrator password itself.
+- The installers now bring the tools along: the Windows setup program has an optional step that installs QEMU, LLVM, Go, Zig and Rust with winget; the Debian and RPM packages recommend QEMU, firmware, compilers and Rust; the macOS disk image includes an "Install tools" helper that asks before it runs.
+- Upload files from your computer: kernel files for the memory disk (text up to 2000 characters) and code on the Code page.
+- A professional desktop for any kind of device. The Desktop step has four layouts (taskbar for laptops and desktops, floating dock, sidebar launcher, and phone / tablet with status bar, app grid and navigation bar), rounded corners, window buttons on either side, a system tray, ready-made styles and a live preview of each layout. It works for your own kernel on any computer type; for Linux and existing systems the page explains what applies.
+- Kernel files can now be up to 2000 characters.
+
+### Changed
+- The OSKit language (OSL) is now the default language for your own code, because it needs no extra Rust setup.
+- The Rust compiler is only offered for a UEFI target when that target is installed.
+
+### Fixed
+- The kernel command switches on the System page no longer wrap into a vertical column of letters; they are laid out in a tidy grid.
+- Building a UEFI program in Rust without the UEFI target installed ("can't find crate for `core`") now shows a clear hint with the install command instead of a raw compiler error.
+- Windows installer disks stopped at the "Press any key to boot from CD or DVD" message in the test machine: OSKit now presses a key for you at start-up.
+
+### Security
+- Password salts use the operating system's random source, on Windows as well as Linux and macOS.
+- The boot password check refuses damaged settings explicitly instead of using empty defaults.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

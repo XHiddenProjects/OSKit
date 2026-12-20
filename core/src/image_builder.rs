@@ -159,6 +159,10 @@ fn boot_config(r: &Recipe) -> String {
         if k.desktop && !k.standalone {
             lines.push("desktop=1".into());
             let t = &k.desktop_theme;
+            lines.push(format!("dk_layout={}", t.layout.key()));
+            lines.push(format!("dk_round={}", t.corners.min(2)));
+            lines.push(format!("dk_ctrl_left={}", u8::from(t.controls_left)));
+            lines.push(format!("dk_tray={}", u8::from(t.tray)));
             lines.push(format!("dk_wallpaper={}", hex(t.wallpaper)));
             lines.push(format!("dk_wallpaper2={}", hex(t.wallpaper2)));
             lines.push(format!("dk_gradient={}", u8::from(t.gradient)));

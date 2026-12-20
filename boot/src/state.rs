@@ -4,7 +4,7 @@ use crate::config::Config;
 
 pub const NAME: usize = 16;
 pub const VAL: usize = 64;
-pub const FILE_MAX: usize = 512;
+pub const FILE_MAX: usize = 2048;
 pub const FILES: usize = 16;
 pub const LINE: usize = 128;
 const HISTORY: usize = 8;

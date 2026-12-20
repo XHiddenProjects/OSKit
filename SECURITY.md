@@ -18,7 +18,7 @@ We will credit you in the release notes unless you prefer to stay anonymous.
 
 ## Supported versions
 
-Only the latest release receives security fixes while OSKit is on 0.x (currently **0.2.0**). Older versions should be updated.
+Only the latest release receives security fixes while OSKit is on 0.x (currently **0.3.0**). Older versions should be updated.
 
 ## What counts as a security issue
 
@@ -32,6 +32,7 @@ OSKit writes to disks and runs files that may come from other people, so these a
 | **Your own code** (`core/src/toolchain.rs`, `core/src/script.rs`) | A recipe that makes OSKit run a compiler with options it should not, read files it should not, or build code you did not approve; or an OSKit Script that crashes or hangs the kernel. |
 | **Image building** (`core/src/image_builder.rs`) | Text in a recipe (title, welcome message, ...) that can change boot settings, escape the image, or corrupt it. |
 | **Privilege handling** | Weaknesses in how OSKit asks for administrator rights (`pkexec`, `osascript`, PowerShell). |
+| **Tool installer** (`core/src/tools.rs`) | A way to make OSKit install or run something the person did not see and approve, to run a command other than the listed package-manager commands, or to capture the administrator password. |
 | **Bundled Linux parts** (`base/`) | The Linux kernel, drivers and BusyBox inside the systems OSKit builds come from **Ubuntu** packages (the release of the build server). A known flaw in one of them that affects OSKit systems, or an out-of-date copy in a release, is worth reporting. |
 | **Release downloads** | A published build that does not match the source in this repository. |
 
@@ -74,3 +75,5 @@ OSKit writes to disks and runs files that may come from other people, so these a
 * OSL code is turned into C, C++, Rust, Go or Zig by OSKit itself and compiled with the same fixed compiler options, time limit and approval rule as any other program code. Texts in the source cannot add compiler options: they are written as escaped literals.
 * Kernel files, desktop apps and their commands are plain data in the recipe. An imported recipe can start a desktop app that runs a kernel command: review them like custom commands.
 * The kernel's memory disk is not protected storage: anyone at the keyboard can read it and it is gone after a restart. Do not put secrets in it.
+* **Installing QEMU and compilers.** The Start page can install missing tools with your computer's package manager (winget, Homebrew, apt, dnf, pacman or zypper). OSKit shows the exact commands first and runs them only after you press *Run these commands*. Administrator rights are requested by your system (pkexec, sudo or Windows' own prompt); OSKit never sees your password. The packages come from your package manager's sources and are as trustworthy as those. The Windows setup program offers the same installs as an optional, visible step; the Debian and RPM packages list them as recommended packages; the macOS disk image has an `Install tools.command` helper that asks before it runs.
+* **Random salts.** Password salts come from the operating system's random source.

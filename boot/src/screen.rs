@@ -62,6 +62,27 @@ impl Screen {
         }
     }
 
+    /// A filled rectangle with rounded corners (radius in pixels).
+    pub fn round_rect(&mut self, x: usize, y: usize, w: usize, h: usize, r: usize, rgb: u32) {
+        let r = r.min(w / 2).min(h / 2);
+        for row in 0..h {
+            let from_edge = row.min(h - 1 - row);
+            let inset = if from_edge >= r {
+                0
+            } else {
+                // Width of the corner circle at this row, to half a pixel.
+                let d = 2 * (r - from_edge) - 1;
+                let sq = 4 * r * r - d * d;
+                let mut root = 0;
+                while (root + 1) * (root + 1) <= sq {
+                    root += 1;
+                }
+                r - (root + 1) / 2
+            };
+            self.rect(x + inset, y + row, w.saturating_sub(2 * inset), 1, rgb);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.rect(0, 0, self.w, self.h, self.bg);
         self.x = 0;

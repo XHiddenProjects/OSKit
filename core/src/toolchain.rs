@@ -74,7 +74,7 @@ fn host_arch() -> Arch {
     if cfg!(target_arch = "aarch64") { Arch::Aarch64 } else { Arch::X86_64 }
 }
 
-fn on_path(tool: &str) -> Option<PathBuf> {
+pub fn on_path(tool: &str) -> Option<PathBuf> {
     let exts: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
     std::env::var_os("PATH").and_then(|p| {
         std::env::split_paths(&p).find_map(|d| exts.iter().map(|e| d.join(format!("{tool}{e}"))).find(|f| f.is_file()))
@@ -163,7 +163,30 @@ pub fn available(lang: Lang, target: Target, arch: Arch) -> bool {
     if lang == Lang::Osl {
         return osl_backends(target).iter().any(|b| available(*b, target, arch));
     }
-    lang == Lang::Prebuilt || plans(lang, target, arch, "x", "y").iter().any(|p| on_path(p.tool).is_some())
+    lang == Lang::Prebuilt || plans(lang, target, arch, "x", "y").iter().any(|p| ready(p).is_some())
+}
+
+/// True when a Rust compile target (like `x86_64-unknown-uefi`) is installed for this `rustc`.
+pub fn rust_target_installed(rustc: &Path, target: &str) -> bool {
+    let Ok(out) = Command::new(rustc).args(["--print", "target-libdir", "--target", target]).stdin(Stdio::null()).output() else { return false };
+    if !out.status.success() {
+        return false;
+    }
+    let dir = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    std::fs::read_dir(dir).map(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("libcore"))).unwrap_or(false)
+}
+
+/// A plan can only work when its tool exists and, for Rust, its target is installed.
+fn ready(p: &Plan) -> Option<PathBuf> {
+    let tool = on_path(p.tool)?;
+    if p.tool == "rustc" {
+        if let Some(i) = p.args.iter().position(|a| a == "--target") {
+            if !rust_target_installed(&tool, &p.args[i + 1]) {
+                return None;
+            }
+        }
+    }
+    Some(tool)
 }
 
 fn limited(mut t: String) -> String {
@@ -261,7 +284,7 @@ pub fn compile(lang: Lang, target: Target, arch: Arch, source: &str, progress: &
     let mut last_error = None;
     let mut tried_any = false;
     for plan in &candidates {
-        let Some(tool) = on_path(plan.tool) else { continue };
+        let Some(tool) = ready(plan) else { continue };
         if target == Target::Uefi && matches!(lang, Lang::C | Lang::Cpp) && on_path("lld-link").is_none() {
             bail!("clang was found but the LLVM linker (lld-link) was not. {}", install_hint(lang, target));
         }

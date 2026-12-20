@@ -1,5 +1,5 @@
 ; Windows setup program (.exe). Build:
-;   ISCC.exe /DVersion=0.2.0 /DSourceDir=<folder with oskit.exe and base\> /DOutDir=<output folder> /DIconFile=<oskit.ico> oskit.iss
+;   ISCC.exe /DVersion=0.3.0 /DSourceDir=<folder with oskit.exe and base\> /DOutDir=<output folder> /DIconFile=<oskit.ico> oskit.iss
 #ifndef Version
   #define Version "0.0.0"
 #endif
@@ -28,6 +28,7 @@ WizardStyle=modern
 
 [Tasks]
 Name: desktopicon; Description: "Create a &desktop shortcut"; Flags: unchecked
+Name: tools; Description: "Download and install QEMU (virtual machine), LLVM/clang, Go, Zig and Rust with winget (needs internet, can take several minutes)"
 
 [Files]
 Source: "{#SourceDir}\oskit.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -41,4 +42,10 @@ Name: "{group}\OSKit"; Filename: "{app}\oskit.exe"
 Name: "{autodesktop}\OSKit"; Filename: "{app}\oskit.exe"; Tasks: desktopicon
 
 [Run]
+; Optional and visible: each program is installed with winget; programs that are already installed are skipped.
+Filename: "winget"; Parameters: "install --id SoftwareFreedomConservancy.QEMU -e --accept-package-agreements --accept-source-agreements --silent"; StatusMsg: "Installing QEMU..."; Flags: runhidden waituntilterminated; Tasks: tools
+Filename: "winget"; Parameters: "install --id LLVM.LLVM -e --accept-package-agreements --accept-source-agreements --silent"; StatusMsg: "Installing LLVM (clang, lld)..."; Flags: runhidden waituntilterminated; Tasks: tools
+Filename: "winget"; Parameters: "install --id GoLang.Go -e --accept-package-agreements --accept-source-agreements --silent"; StatusMsg: "Installing Go..."; Flags: runhidden waituntilterminated; Tasks: tools
+Filename: "winget"; Parameters: "install --id zig.zig -e --accept-package-agreements --accept-source-agreements --silent"; StatusMsg: "Installing Zig..."; Flags: runhidden waituntilterminated; Tasks: tools
+Filename: "winget"; Parameters: "install --id Rustlang.Rustup -e --accept-package-agreements --accept-source-agreements --silent"; StatusMsg: "Installing Rust..."; Flags: runhidden waituntilterminated; Tasks: tools
 Filename: "{app}\oskit.exe"; Description: "Start OSKit"; Flags: nowait postinstall skipifsilent

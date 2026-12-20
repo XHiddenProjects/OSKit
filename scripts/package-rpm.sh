@@ -25,6 +25,12 @@ Recommends: qemu-system-x86
 Recommends: edk2-ovmf
 Recommends: qemu-system-aarch64
 Recommends: edk2-aarch64
+Recommends: clang
+Recommends: lld
+Recommends: gcc
+Recommends: gcc-c++
+Recommends: golang
+Recommends: rustup
 AutoReqProv: no
 %global debug_package %{nil}
 %define __os_install_post %{nil}

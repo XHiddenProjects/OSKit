@@ -68,6 +68,17 @@ fn main() -> anyhow::Result<()> {
             r.boot.gradient = true;
             r.kernel.desktop_apps = vec![oskit_core::recipe::DesktopApp { name: "Notes".into(), text: "Hello from a desktop app.\nSecond line.".into(), command: String::new() }];
         }
+        "deskdock" | "desksidebar" | "deskmobile" => {
+            use oskit_core::recipe::DesktopLayout;
+            r.kind = Kind::Kernel;
+            r.kernel.desktop = true;
+            let t = &mut r.kernel.desktop_theme;
+            t.layout = match a[2].as_str() { "deskdock" => DesktopLayout::Dock, "desksidebar" => DesktopLayout::Sidebar, _ => DesktopLayout::Mobile };
+            t.corners = 2;
+            t.controls_left = a[2] == "deskdock";
+            t.icon_size = if a[2] == "deskmobile" { 3 } else { 2 };
+            r.kernel.desktop_apps = vec![oskit_core::recipe::DesktopApp { name: "Notes".into(), text: "Hello from a desktop app.\nSecond line.".into(), command: String::new() }];
+        }
         "desk2" => {
             use oskit_core::recipe::DesktopApp;
             r.kind = Kind::Kernel;
@@ -115,7 +126,7 @@ fn main() -> anyhow::Result<()> {
     o.headless = true;
     o.qmp_port = Some(14000 + std::process::id() as u16 % 1000);
     let mut v = vm::Vm::start(Some(&sess.layer()), &dir, &o)?;
-    let want = if a[2] == "programs" { "programs-done" } else if a[2] == "login" { "OSKIT_UNLOCKED" } else if a[2] == "desktop" { "OSKIT_APP Notes" } else if a[2] == "desk2" { "OSKIT_APP Sys" } else if a[2] == "secure" { "Password:" } else if a[2] == "menu" { "OSKIT_MENU entry=1" } else if a[2] == "menutimeout" { "OSKIT_MENU entry=2" } else if r.kind == Kind::Linux { "BusyBox v1" } else if r.kernel.standalone { "OSKIT_STANDALONE" } else { "OSKIT_READY" };
+    let want = if a[2] == "programs" { "programs-done" } else if a[2] == "login" { "OSKIT_UNLOCKED" } else if a[2] == "desktop" || a[2].starts_with("desk") && a[2] != "desk2" { "OSKIT_APP Notes" } else if a[2] == "desk2" { "OSKIT_APP Sys" } else if a[2] == "secure" { "Password:" } else if a[2] == "menu" { "OSKIT_MENU entry=1" } else if a[2] == "menutimeout" { "OSKIT_MENU entry=2" } else if r.kind == Kind::Linux { "BusyBox v1" } else if r.kernel.standalone { "OSKIT_STANDALONE" } else { "OSKIT_READY" };
     let t = if arch == Arch::Aarch64 { 300 } else { 120 };
     std::thread::sleep(Duration::from_millis(500));
     eprintln!("qemu said: {}", v.error_text());
@@ -240,9 +251,12 @@ fn main() -> anyhow::Result<()> {
         eprintln!("{}", if ok { "PASS: advanced kernel" } else { "FAIL: advanced kernel" });
         std::process::exit(i32::from(!ok));
     }
-    if ["desktop", "desk2"].contains(&a[2].as_str()) {
+    if a[2] == "desktop" || a[2].starts_with("desk") {
         v.wait_for("OSKIT_DESKTOP", Duration::from_secs(60));
         std::thread::sleep(Duration::from_secs(2));
+        if let Some(p) = a.get(3) {
+            v.screenshot(std::path::Path::new(&format!("{p}.closed.ppm")))?;
+        }
         let n = if a[2] == "desk2" { 3 } else { 3 };
         for k in std::iter::repeat_n("right", n).chain(["ret"]) {
             v.send_key(k)?;
@@ -251,7 +265,7 @@ fn main() -> anyhow::Result<()> {
     }
     let ok = v.wait_for(want, Duration::from_secs(t));
     eprintln!("--- serial log ---\n{}\n------------------", v.log_text());
-    if ok && r.kind == Kind::Kernel && !["login", "desktop", "desk2"].contains(&a[2].as_str()) {
+    if ok && r.kind == Kind::Kernel && !(["login", "desktop"].contains(&a[2].as_str()) || a[2].starts_with("desk")) {
         std::thread::sleep(Duration::from_secs(4));
         v.send_text(if a[2].starts_with("menu") { "hi\nsysinfo\n" } else { "calc 6 + 7\n" })?;
         std::thread::sleep(Duration::from_secs(3));

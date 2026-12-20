@@ -275,6 +275,26 @@ impl Vm {
     /// Runs one QMP command (QEMU's control channel).
     pub fn qmp(&self, command: &str, args: serde_json::Value) -> Result<serde_json::Value> {
         let port = self.qmp_port.context("Remote control is not enabled for this machine.")?;
+        qmp_call(port, command, args)
+    }
+
+    /// Presses a key now and then for a while. Windows installers show "Press any key to
+    /// boot from CD or DVD" for a few seconds right after start-up, and without a key the
+    /// firmware moves on to its text shell.
+    pub fn tap_keys(&self, key: &'static str, every_ms: u64, seconds: u64) {
+        let Some(port) = self.qmp_port else { return };
+        std::thread::spawn(move || {
+            let end = std::time::Instant::now() + Duration::from_secs(seconds);
+            while std::time::Instant::now() < end {
+                let _ = qmp_call(port, "send-key", serde_json::json!({ "keys": [{"type": "qcode", "data": key}] }));
+                std::thread::sleep(Duration::from_millis(every_ms));
+            }
+        });
+    }
+}
+
+fn qmp_call(port: u16, command: &str, args: serde_json::Value) -> Result<serde_json::Value> {
+    {
         let mut s = TcpStream::connect(("127.0.0.1", port))?;
         s.set_read_timeout(Some(Duration::from_secs(20)))?;
         let mut buf = vec![0u8; 65536];
@@ -295,6 +315,9 @@ impl Vm {
         }
         Ok(v["return"].clone())
     }
+}
+
+impl Vm {
 
     /// Saves what the virtual screen shows as a PPM picture.
     pub fn screenshot(&self, path: &Path) -> Result<()> {
