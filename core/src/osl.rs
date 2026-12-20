@@ -1184,7 +1184,7 @@ fn prelude(style: Style, flavor: Flavor) -> &'static str {
 
 fn epilogue(style: Style, flavor: Flavor) -> &'static str {
     match (style, flavor) {
-        (Style::C | Style::Cpp, Flavor::Hosted) => "int main(int argc, char **argv) {\n    osl_argc_v = argc - 1;\n    osl_argv = argv + 1;\n    f_main();\n    osl_flush();\n    return 0;\n}\n",
+        (Style::C | Style::Cpp, Flavor::Hosted) => "int main(int argc, char **argv) {\n#ifdef _WIN32\n    _setmode(_fileno(stdout), _O_BINARY);\n    _setmode(_fileno(stdin), _O_BINARY);\n#endif\n    osl_argc_v = argc - 1;\n    osl_argv = argv + 1;\n    f_main();\n    osl_flush();\n    return 0;\n}\n",
         (Style::C | Style::Cpp, Flavor::Uefi) => "#ifdef __cplusplus\nextern \"C\"\n#endif\nEFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st) {\n    osl_img = image;\n    osl_st = st;\n    f_main();\n    osl_flush();\n    return 0;\n}\n",
         (Style::Rust, _) => "fn main() {\n    f_main();\n    osl_flush();\n}\n",
         (Style::Go, _) => "func main() {\n    f_main()\n    osl_out.Flush()\n}\n",
@@ -1197,6 +1197,10 @@ const C_HOSTED: &str = r#"/* Made by OSKit from the OSKit language. Edit the .os
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 typedef struct { const char *p; int64_t n; } osl_text;
 static int osl_argc_v; static char **osl_argv;
@@ -1240,6 +1244,10 @@ const CPP_HOSTED: &str = r#"// Made by OSKit from the OSKit language. Edit the .
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 typedef std::string osl_text;
 static int osl_argc_v; static char **osl_argv;

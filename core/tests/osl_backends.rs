@@ -77,7 +77,7 @@ fn build_and_run(lang: Lang, code: &str, dir: &Path) -> Option<(String, String, 
         panic!("{lang:?} could not compile the generated code:\n{e}\n---\n{code}");
     }
     let o = Command::new(&bin).arg("first").current_dir(dir).output().unwrap();
-    Some((String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned(), o.status.code().unwrap_or(-1)))
+    Some((String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n"), String::from_utf8_lossy(&o.stderr).into_owned(), o.status.code().unwrap_or(-1)))
 }
 
 static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
