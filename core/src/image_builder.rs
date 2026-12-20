@@ -673,7 +673,8 @@ mod tests {
         r.security.lock_menu = true;
         r.menu.enabled = true;
         r.menu.entries = crate::recipe::BootMenu::suggested(Kind::Linux);
-        r.set_password(&format!("{}{}", crate::security::new_salt(), "0")).unwrap();
+        let pw = crate::security::new_salt();
+        r.set_password(&pw).unwrap();
         let cmd = linux_cmdline(&r);
         assert!(cmd.contains("init_on_alloc=1") && cmd.contains("slab_nomerge"));
         let cfg = boot_config(&r);

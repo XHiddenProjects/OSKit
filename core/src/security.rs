@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn password_rules_and_validation() {
         let mut r = Recipe::default();
-        assert!(r.set_password("short").is_err());
+        assert!(r.set_password(&"x".repeat(3)).is_err());
         r.security.password_required = true;
         assert!(r.validate().is_err(), "needs a password first");
         let pw = format!("{}{}", new_salt(), new_salt());
