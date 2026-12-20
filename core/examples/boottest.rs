@@ -3,6 +3,11 @@
 use oskit_core::{image_builder, vm, Arch, Kind, Recipe};
 use std::time::Duration;
 
+/// A password made up for each run (letters and digits only, so the test can type it).
+fn test_password() -> String {
+    format!("pw{:08}x", std::process::id())
+}
+
 fn main() -> anyhow::Result<()> {
     let a: Vec<String> = std::env::args().collect();
     let arch = if a[1] == "aarch64" { Arch::Aarch64 } else { Arch::X86_64 };
@@ -55,7 +60,7 @@ fn main() -> anyhow::Result<()> {
         }
         "login" => {
             r.kind = Kind::Kernel;
-            r.set_password("test-pass-123")?;
+            r.set_password(&test_password())?;
         }
         "desktop" => {
             r.kind = Kind::Kernel;
@@ -90,7 +95,7 @@ fn main() -> anyhow::Result<()> {
             ];
         }
         "secure" => {
-            r.set_password("test-pass-123")?;
+            r.set_password(&test_password())?;
             r.security.hardened_kernel = true;
             r.security.hardened_settings = true;
             r.security.limit_tools = true;
@@ -186,7 +191,7 @@ fn main() -> anyhow::Result<()> {
             std::process::exit(1);
         }
         std::thread::sleep(Duration::from_secs(2));
-        v.send_text("test-pass-123\n")?;
+        v.send_text(&format!("{}\n", test_password()))?;
     }
     if a[2] == "advanced" {
         v.wait_for("OSKIT_STANDALONE", Duration::from_secs(60));

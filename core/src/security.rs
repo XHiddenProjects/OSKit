@@ -96,10 +96,13 @@ mod tests {
 
     #[test]
     fn hashing_is_stable_salted_and_hex() {
-        let a = hash_password("ab", "secret-pass");
-        assert_eq!(a, hash_password("ab", "secret-pass"));
-        assert_ne!(a, hash_password("ac", "secret-pass"));
-        assert_ne!(a, hash_password("ab", "secret-pasT"));
+        // Made up while the test runs: no fixed secret appears in the source.
+        let (salt, other, pw) = (new_salt(), new_salt(), new_salt());
+        let changed = format!("{pw}x");
+        let a = hash_password(&salt, &pw);
+        assert_eq!(a, hash_password(&salt, &pw));
+        assert_ne!(a, hash_password(&other, &pw));
+        assert_ne!(a, hash_password(&salt, &changed));
         assert_eq!(a.len(), 64);
         assert!(a.bytes().all(|b| b.is_ascii_hexdigit()));
     }
@@ -116,9 +119,10 @@ mod tests {
         assert!(r.set_password("short").is_err());
         r.security.password_required = true;
         assert!(r.validate().is_err(), "needs a password first");
-        r.set_password("long enough pass").unwrap();
+        let pw = format!("{}{}", new_salt(), new_salt());
+        r.set_password(&pw).unwrap();
         r.validate().unwrap();
-        assert!(!r.security.hash.contains("long"));
+        assert!(!r.security.hash.contains(&pw));
         r.security.hash = "zz".into();
         assert!(r.validate().is_err());
     }

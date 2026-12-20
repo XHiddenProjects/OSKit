@@ -76,8 +76,8 @@ fn read_password(out: &mut Console, buf: &mut [u8; 128]) -> usize {
 
 /// Asks until the right password is typed. After too many wrong tries people must wait.
 pub fn require(out: &mut Console, cfg: &Config) {
-    let (salt, want) = (cfg.str("sec_salt", ""), cfg.str("sec_hash", ""));
-    if want.len() != 64 {
+    let (salt, want) = (cfg.get("sec_salt").unwrap_or_default(), cfg.get("sec_hash").unwrap_or_default());
+    if want.len() != 64 || salt.is_empty() {
         // A locked system without a usable password would lock everyone out forever;
         // the builder never writes this, so refuse to continue rather than open up.
         let _ = writeln!(out, "The password settings are damaged. Rebuild the system.");
