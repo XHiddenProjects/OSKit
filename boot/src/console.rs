@@ -105,6 +105,9 @@ impl Console {
 
     /// One key if one is waiting.
     pub fn poll_key(&mut self) -> Option<char> {
+        if let Some(s) = self.screen.as_mut() {
+            s.flush();
+        }
         if self.standalone {
             return hw::read_key();
         }

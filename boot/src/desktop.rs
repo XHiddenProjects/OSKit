@@ -15,19 +15,19 @@ enum App {
     Custom(usize),
 }
 
-const MAX_APPS: usize = 12;
+const MAX_APPS: usize = 24;
 
 fn app_key(i: usize, what: &str) -> String {
     format!("app{i}_{what}")
 }
 
 /// Colour setting `dk_NAME`, falling back to the older boot screen colour.
-fn theme(cfg: &Config, name: &str, old: &str, default: u32) -> u32 {
+pub fn theme(cfg: &Config, name: &str, old: &str, default: u32) -> u32 {
     let k = format!("dk_{name}");
     cfg.get(&k).and_then(|v| u32::from_str_radix(v, 16).ok()).unwrap_or_else(|| if old.is_empty() { default } else { cfg.color(old, default) })
 }
 
-fn flag(cfg: &Config, name: &str, default: bool) -> bool {
+pub fn flag(cfg: &Config, name: &str, default: bool) -> bool {
     cfg.get(&format!("dk_{name}")).map_or(default, |v| v == "1")
 }
 
@@ -49,7 +49,7 @@ fn name_of(cfg: &Config, a: App) -> &'static str {
     }
 }
 
-fn mix(a: u32, b: u32, t: usize, n: usize) -> u32 {
+pub fn mix(a: u32, b: u32, t: usize, n: usize) -> u32 {
     let ch = |s: u32| {
         let (x, y) = (((a >> s) & 255) as usize, ((b >> s) & 255) as usize);
         ((x * (n - t) + y * t) / n) as u32
@@ -69,12 +69,15 @@ fn body(cfg: &Config, m: &shell::Machine, a: App, screen: (usize, usize)) -> Str
             screen.1
         ),
         App::About => format!("{}\n\nBuilt with OSKit {}.\nUse the arrow keys to move, Enter to open, Esc to close.", cfg.str("title", "My OS"), env!("CARGO_PKG_VERSION")),
-        App::Custom(i) => cfg.get(&app_key(i, "text")).unwrap_or("").replace("\\n", "\n"),
+        App::Custom(i) => match cfg.get(&app_key(i, "kind")).unwrap_or("text") {
+            "menu" | "notes" | "calc" | "monitor" => alloc::string::String::from("This kind of app needs the full operating system\n(turn it on in the Desktop step)."),
+            _ => cfg.get(&app_key(i, "text")).unwrap_or("").replace("\\n", "\n"),
+        },
         App::Terminal => String::new(),
     }
 }
 
-fn clock() -> String {
+pub fn clock() -> String {
     match runtime::get_time() {
         Ok(t) => format!("{:02}:{:02}", t.hour(), t.minute()),
         Err(_) => String::new(),
@@ -129,7 +132,7 @@ fn grid(cfg: &Config, s: &Screen, lay: Layout) -> (usize, usize, usize) {
     (x0, ((s.w.saturating_sub(x0 + 2 * gap)) / (iw + gap)).max(1), gap)
 }
 
-fn draw(s: &mut Screen, cfg: &Config, m: &shell::Machine, apps: &[App], sel: usize, open: Option<(App, String)>) {
+fn draw(s: &mut Screen, cfg: &Config, m: &shell::Machine, apps: &[App], sel: usize, open: Option<(App, String)>, wall: Option<&[u8]>) {
     let lay = layout(cfg);
     let r = radius(cfg);
     let (bg, bg2) = (theme(cfg, "wallpaper", "bg", 0x101828), theme(cfg, "wallpaper2", "bg2", 0x28468c));
@@ -138,7 +141,9 @@ fn draw(s: &mut Screen, cfg: &Config, m: &shell::Machine, apps: &[App], sel: usi
     let gradient = cfg.get("dk_gradient").map_or(cfg.num("gradient", 0) == 1, |v| v == "1");
     let top = flag(cfg, "top", false);
     let (w, h) = (s.w, s.h);
-    if gradient {
+    if let Some(raw) = wall {
+        s.cover(raw);
+    } else if gradient {
         for y in 0..h {
             let c = mix(bg, bg2, y, h);
             s.rect(0, y, w, 1, c);
@@ -352,6 +357,7 @@ pub fn run(out: &mut Console, cfg: &Config, m: &shell::Machine, chosen: &'static
         apps.push(App::About);
     }
     out.log("OSKIT_DESKTOP");
+    let wall = crate::fullos::read("\\oskit\\wallpaper.raw");
     let (mut sel, mut open, mut dirty, mut last) = (0usize, None::<App>, true, String::new());
     loop {
         let Some(screen) = out.screen.as_mut() else { return };
@@ -359,12 +365,15 @@ pub fn run(out: &mut Console, cfg: &Config, m: &shell::Machine, chosen: &'static
         if dirty || now != last {
             let size = (screen.w, screen.h);
             let window = open.map(|a| (a, body(cfg, m, a, size)));
-            draw(screen, cfg, m, &apps, sel, window);
+            draw(screen, cfg, m, &apps, sel, window, wall.as_deref());
             last = now;
             dirty = false;
         }
         let key = system::with_stdin(|i| i.read_key()).ok().flatten();
         let Some(key) = key else {
+            if let Some(s) = out.screen.as_mut() {
+                s.flush();
+            }
             boot::stall(Duration::from_millis(50));
             continue;
         };

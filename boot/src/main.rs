@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod config;
 mod desktop;
+mod fullos;
 mod console;
 mod hw;
 mod linux;
@@ -133,7 +134,16 @@ fn main() -> Status {
         }
     }
     let machine = shell::Machine { usable_mib };
-    if cfg.num("desktop", 0) == 1 && !out.standalone && out.screen.is_some() {
+    if cfg.num("os_full", 0) == 1 || cfg.num("desktop", 0) == 1 {
+        out.log(if out.screen.is_some() { "OSKIT_HAS_SCREEN" } else { "OSKIT_NO_SCREEN" });
+        if out.screen.is_none() {
+            out.log(&alloc::format!("OSKIT_SCREEN_WHY {}", screen::Screen::why()));
+        }
+    }
+    if cfg.num("os_full", 0) == 1 && !out.standalone && out.screen.is_some() {
+        fullos::run(&mut out, &cfg, &machine, chosen);
+        out.clear();
+    } else if cfg.num("desktop", 0) == 1 && !out.standalone && out.screen.is_some() {
         desktop::run(&mut out, &cfg, &machine, chosen);
     }
     shell::run(&mut out, &cfg, &machine, chosen)

@@ -39,6 +39,7 @@ impl Tool {
     }
 
     pub fn installed(self) -> bool {
+        toolchain::refresh_path();
         match self {
             Tool::Qemu => {
                 let c = crate::vm::check(Arch::X86_64);
@@ -191,6 +192,103 @@ pub fn run(cmds: &[Vec<String>], m: Manager, say: &dyn Fn(&str)) -> Result<()> {
     Ok(())
 }
 
+// ---------------------------------------------------------------- remembering and removing
+
+/// Where OSKit writes down which tools it installed itself.
+pub fn manifest_path() -> std::path::PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("OSKit")
+    } else {
+        std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join(".config").join("oskit")
+    };
+    base.join("installed-tools.txt")
+}
+
+/// The tools OSKit installed (only those that were missing before).
+pub fn recorded() -> Vec<Tool> {
+    let text = std::fs::read_to_string(manifest_path()).unwrap_or_default();
+    Tool::ALL.iter().copied().filter(|t| text.lines().any(|l| l.trim() == t.name())).collect()
+}
+
+fn record(tools: &[Tool]) {
+    let mut all = recorded();
+    for t in tools {
+        if !all.contains(t) {
+            all.push(*t);
+        }
+    }
+    let p = manifest_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::write(p, all.iter().map(|t| t.name()).collect::<Vec<_>>().join("\n"));
+}
+
+/// Installs these tools and remembers the ones that were missing, so removing OSKit can take them away again.
+/// Only call this after the person approved the commands.
+pub fn install(tools: &[Tool], m: Manager, say: &dyn Fn(&str)) -> Result<()> {
+    let missing: Vec<Tool> = tools.iter().copied().filter(|t| !t.installed()).collect();
+    let mut cmds = Vec::new();
+    for t in &missing {
+        cmds.extend(commands(*t, m));
+    }
+    let result = run(&cmds, m, say);
+    toolchain::refresh_path();
+    let now: Vec<Tool> = missing.into_iter().filter(|t| t.installed()).collect();
+    record(&now);
+    result
+}
+
+/// The commands that undo `commands(tool, m)`.
+pub fn removal_commands(tool: Tool, m: Manager) -> Vec<Vec<String>> {
+    let mut out = Vec::new();
+    if tool == Tool::Rust {
+        out.push(v(&["rustup", "self", "uninstall", "-y"]));
+    }
+    for c in commands(tool, m) {
+        let mut c = c;
+        match (m, c[0].as_str()) {
+            (_, "rustup" | "rustup-init") => continue,
+            (Manager::Winget, _) => {
+                c[1] = "uninstall".into();
+                c.retain(|a| !matches!(a.as_str(), "--accept-package-agreements" | "--accept-source-agreements"));
+            }
+            (Manager::Brew, _) => c[1] = "uninstall".into(),
+            (Manager::Apt, _) => c[1] = "remove".into(),
+            (Manager::Dnf, _) => c[1] = "remove".into(),
+            (Manager::Zypper, _) => {
+                if let Some(i) = c.iter().position(|a| a == "install") {
+                    c[i] = "remove".into();
+                }
+            }
+            (Manager::Pacman, _) => {
+                if let Some(i) = c.iter().position(|a| a == "-S") {
+                    c[i] = "-R".into();
+                }
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Removes what `install` recorded. Keeps going when one step fails; returns what could not be removed.
+pub fn remove_recorded(m: Manager, say: &dyn Fn(&str)) -> Vec<String> {
+    let mut failed = Vec::new();
+    for t in recorded() {
+        for c in removal_commands(t, m) {
+            if let Err(e) = run(std::slice::from_ref(&c), m, say) {
+                let first = format!("{e:#}").lines().next().unwrap_or("").to_string();
+                failed.push(format!("{}: {first}", t.name()));
+            }
+        }
+    }
+    if failed.is_empty() {
+        let _ = std::fs::remove_file(manifest_path());
+    }
+    failed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,6 +306,16 @@ mod tests {
         assert!(commands(Tool::Zig, Manager::Apt).is_empty());
         assert!(commands(Tool::Qemu, Manager::Winget)[0].contains(&"SoftwareFreedomConservancy.QEMU".to_string()));
         assert_eq!(commands(Tool::Clang, Manager::Winget).len(), 1);
+    }
+
+    #[test]
+    fn removal_mirrors_installation() {
+        let w = removal_commands(Tool::Qemu, Manager::Winget);
+        assert_eq!(w[0][..3], ["winget".to_string(), "uninstall".to_string(), "--id".to_string()]);
+        let a = removal_commands(Tool::Clang, Manager::Apt);
+        assert_eq!(a[0][..2], ["apt-get".to_string(), "remove".to_string()]);
+        assert_eq!(removal_commands(Tool::Rust, Manager::Brew)[0][0], "rustup");
+        assert!(removal_commands(Tool::Rust, Manager::Brew).iter().all(|c| c[0] != "rustup-init"));
     }
 
     #[test]

@@ -274,6 +274,64 @@ pub struct DesktopApp {
     pub text: String,
     /// A kernel command to run when the app opens (shown instead of the text when set).
     pub command: String,
+    /// What kind of app this is (ready-made kinds need no code).
+    pub kind: AppKind,
+    /// One line about the app (shown in the App Store).
+    pub description: String,
+    /// For a menu app: the entries.
+    pub items: Vec<MenuItem>,
+    /// Full operating system only: offer the app in the App Store instead of installing it from the start.
+    pub in_store: bool,
+}
+
+/// Ready-made kinds of apps, so nobody has to write code for them.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppKind {
+    /// Shows a page of text.
+    #[default]
+    Text,
+    /// Runs a kernel command.
+    Command,
+    /// A list of entries, each running a kernel command.
+    Menu,
+    /// A notepad whose text is kept.
+    Notes,
+    /// A calculator.
+    Calc,
+    /// Memory, network and accounts (full operating system).
+    Monitor,
+}
+
+impl AppKind {
+    pub const ALL: [AppKind; 6] = [AppKind::Text, AppKind::Command, AppKind::Menu, AppKind::Notes, AppKind::Calc, AppKind::Monitor];
+    pub fn key(self) -> &'static str {
+        match self {
+            AppKind::Text => "text",
+            AppKind::Command => "command",
+            AppKind::Menu => "menu",
+            AppKind::Notes => "notes",
+            AppKind::Calc => "calc",
+            AppKind::Monitor => "monitor",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            AppKind::Text => "Page of text",
+            AppKind::Command => "Runs a command",
+            AppKind::Menu => "Menu of commands",
+            AppKind::Notes => "Notepad (text is kept)",
+            AppKind::Calc => "Calculator",
+            AppKind::Monitor => "System monitor",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct MenuItem {
+    pub label: String,
+    pub command: String,
 }
 
 /// The overall arrangement of the desktop.
@@ -339,6 +397,14 @@ pub struct DesktopTheme {
     pub terminal: bool,
     pub system_info: bool,
     pub about: bool,
+    /// A full operating system: first-start installer, accounts, settings, files and an App Store.
+    pub full_os: bool,
+    /// Name shown by the full operating system (empty = the boot screen title).
+    pub os_name: String,
+    /// Shortest password the installer accepts (4 to 32).
+    pub min_password: u8,
+    /// A picture used as the wallpaper (the file's bytes, base64).
+    pub wallpaper_image: Option<String>,
 }
 
 impl Default for DesktopTheme {
@@ -363,6 +429,10 @@ impl Default for DesktopTheme {
             terminal: true,
             system_info: true,
             about: true,
+            full_os: false,
+            os_name: String::new(),
+            min_password: 8,
+            wallpaper_image: None,
         }
     }
 }
@@ -616,7 +686,7 @@ impl Recipe {
             ensure!(is_hex(&sec.salt, 32) && is_hex(&sec.hash, 64), "Set a password on the Security page first.");
         }
         ensure!(self.vm.disk_gb >= 1 && self.vm.disk_gb <= 2048, "The virtual disk must be 1 to 2048 GB.");
-        ensure!(self.kernel.desktop_apps.len() <= 12, "The desktop can have at most 12 apps.");
+        ensure!(self.kernel.desktop_apps.len() <= 24, "The desktop can have at most 24 apps.");
         ensure!(self.kernel.files.len() <= 12, "The kernel can start with at most 12 files.");
         for f in &self.kernel.files {
             ensure!(
@@ -630,7 +700,16 @@ impl Recipe {
         ensure!(self.kernel.desktop_theme.corners <= 2, "The desktop corners must be 0, 1 or 2.");
         ensure!((1..=3).contains(&self.kernel.desktop_theme.icon_size), "The desktop icon size must be 1, 2 or 3.");
         ensure!(self.kernel.desktop_theme.label.chars().count() <= 24 && !self.kernel.desktop_theme.label.contains(['\n', '\r']), "The taskbar text can be at most 24 characters on one line.");
+        ensure!((4..=32).contains(&self.kernel.desktop_theme.min_password), "The shortest password must be 4 to 32 characters.");
+        ensure!(self.kernel.desktop_theme.os_name.chars().count() <= 24 && !self.kernel.desktop_theme.os_name.contains(['\n', '\r']), "The system name can be at most 24 characters on one line.");
+        ensure!(self.kernel.desktop_theme.wallpaper_image.as_ref().is_none_or(|w| w.len() <= 8 << 20), "The wallpaper picture is too big (5 MB at most).");
         for a in &self.kernel.desktop_apps {
+            ensure!(a.items.len() <= 8, "A menu app can have at most 8 entries.");
+            ensure!(a.description.chars().count() <= 60 && !a.description.contains(['\n', '\r']), "An app description is one line of at most 60 characters.");
+            for i in &a.items {
+                ensure!(!i.label.trim().is_empty() && i.label.chars().count() <= 24 && !i.label.contains(['\n', '\r', ';', '=']), "A menu entry needs a short name without ; or =.");
+                ensure!(i.command.len() <= 100 && !i.command.contains(['\n', '\r', ';']), "A menu entry's command must be one line of at most 100 characters, without ;.");
+            }
             ensure!(!a.name.trim().is_empty() && a.name.chars().count() <= 16 && !a.name.contains(['\n', '\r']), "Every desktop app needs a short name (up to 16 characters, one line).");
             ensure!(a.text.len() <= 2000, "A desktop app's text can be at most 2000 characters.");
             ensure!(a.command.len() <= 100 && !a.command.contains(['\n', '\r']), "A desktop app's command must be one line of at most 100 characters.");
@@ -725,6 +804,13 @@ impl Recipe {
             .with_context(|| format!("Could not save {}", path.display()))
     }
 
+    /// Loads a recipe the person saved themselves (keeps the ISO path).
+    pub fn load(path: &Path) -> Result<Recipe> {
+        let len = std::fs::metadata(path)?.len();
+        ensure!(len <= MAX_RECIPE_BYTES, "That file is too large to be a recipe.");
+        toml::from_str(&std::fs::read_to_string(path)?).context("That is not a valid OSKit recipe.")
+    }
+
     /// Loads a recipe, which may come from a stranger. The ISO path is dropped:
     /// a shared file must not point at files on this computer.
     pub fn import(path: &Path) -> Result<Recipe> {
@@ -753,6 +839,34 @@ impl Recipe {
         image::load_from_memory(&bytes).context("Only PNG and JPEG pictures work.")?;
         self.boot.logo = Some(STANDARD.encode(bytes));
         Ok(())
+    }
+
+    pub fn set_wallpaper_file(&mut self, path: &Path) -> Result<()> {
+        let bytes = std::fs::read(path).with_context(|| format!("Cannot read {}", path.display()))?;
+        ensure!(bytes.len() <= 5 << 20, "The picture is bigger than 5 MB. Choose a smaller one.");
+        let mut r = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(8192);
+        limits.max_image_height = Some(8192);
+        r.limits(limits);
+        r.decode().context("That file is not a picture OSKit can read (use PNG or JPEG).")?;
+        self.kernel.desktop_theme.wallpaper_image = Some(STANDARD.encode(bytes));
+        Ok(())
+    }
+
+    /// The wallpaper picture shrunk to at most 800x450, as width, height and RGB bytes.
+    pub fn wallpaper_rgb(&self) -> Result<Option<(u32, u32, Vec<u8>)>> {
+        let Some(b64) = &self.kernel.desktop_theme.wallpaper_image else { return Ok(None) };
+        let bytes = STANDARD.decode(b64).context("The wallpaper is damaged.")?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(8192);
+        limits.max_image_height = Some(8192);
+        let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+        reader.limits(limits);
+        let img = reader.decode().context("The wallpaper could not be read.")?;
+        let img = if img.width() > 800 || img.height() > 450 { img.thumbnail(800, 450) } else { img };
+        let rgb = img.to_rgb8();
+        Ok(Some((rgb.width(), rgb.height(), rgb.into_raw())))
     }
 
     /// The logo shrunk to fit the boot screen, as width, height and RGBA pixels.
@@ -797,7 +911,16 @@ impl Recipe {
         desk.boot.title = "Desktop Kernel".into();
         desk.boot.gradient = true;
         desk.kernel.desktop = true;
-        desk.kernel.desktop_apps = vec![DesktopApp { name: "Notes".into(), text: "This is a desktop app.\nEdit its name and text in OSKit.".into(), command: String::new() }];
+        desk.kernel.desktop_apps = vec![DesktopApp { name: "Notes".into(), text: "This is a desktop app.\nEdit its name and text in OSKit.".into(), ..Default::default() }];
+        let mut fullos = desk.clone();
+        fullos.name = "Full Operating System".into();
+        fullos.boot.title = "My OS".into();
+        fullos.kernel.desktop_theme.full_os = true;
+        fullos.kernel.desktop_theme.os_name = "My OS".into();
+        fullos.kernel.desktop_apps = vec![
+            DesktopApp { name: "Tools".into(), description: "Quick commands.".into(), kind: AppKind::Menu, items: vec![MenuItem { label: "System info".into(), command: "info".into() }, MenuItem { label: "Memory".into(), command: "mem".into() }], ..Default::default() },
+            DesktopApp { name: "Journal".into(), description: "A private notepad.".into(), kind: AppKind::Notes, in_store: true, ..Default::default() },
+        ];
         let mut secure = base.clone();
         secure.name = "Secure Linux".into();
         secure.boot.title = "Secure Linux".into();
@@ -812,6 +935,7 @@ impl Recipe {
             ("My own kernel", "A from-scratch OS with its own command line, written in Rust.", tiny),
             ("Rescue stick", "Linux preset for looking after a broken computer.", rescue),
             ("Desktop kernel", "Your own kernel with a desktop, windows and apps (keyboard controlled).", desk),
+            ("Full operating system", "Installs itself on first start: account, network, settings, files and an App Store.", fullos),
             ("Secure Linux", "Linux with password, hardened kernel and fewer tools. Set the password on the Security page.", secure),
             ("Use an existing OS", "Windows, Linux, Android or another system from an installer file (ISO).", iso),
         ]
@@ -820,6 +944,35 @@ impl Recipe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wallpaper_picture_round_trips_and_rejects_non_pictures() {
+        let dir = std::env::temp_dir().join(format!("oskit-wall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("w.png");
+        image::RgbImage::from_pixel(1600, 900, image::Rgb([10, 120, 200])).save(&png).unwrap();
+        let mut r = Recipe::default();
+        r.set_wallpaper_file(&png).unwrap();
+        let (w, h, rgb) = r.wallpaper_rgb().unwrap().unwrap();
+        assert!(w <= 800 && h <= 450 && rgb.len() == (w * h * 3) as usize);
+        assert_eq!(&rgb[..3], &[10, 120, 200]);
+        let junk = dir.join("junk.png");
+        std::fs::write(&junk, b"not a picture").unwrap();
+        assert!(r.set_wallpaper_file(&junk).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn full_os_template_is_valid_and_menu_entries_are_checked() {
+        let mut r = Recipe::templates().into_iter().find(|t| t.0 == "Full operating system").unwrap().2;
+        r.validate().unwrap();
+        assert!(r.kernel.desktop_theme.full_os);
+        r.kernel.desktop_apps[0].items[0].command = "a;b".into();
+        assert!(r.validate().is_err());
+        r.kernel.desktop_apps[0].items[0].command = "info".into();
+        r.kernel.desktop_theme.min_password = 2;
+        assert!(r.validate().is_err());
+    }
+
     use super::*;
 
     #[test]

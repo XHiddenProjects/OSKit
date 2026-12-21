@@ -74,6 +74,75 @@ fn host_arch() -> Arch {
     if cfg!(target_arch = "aarch64") { Arch::Aarch64 } else { Arch::X86_64 }
 }
 
+/// Programs installed after OSKit started are not on this program's PATH yet. This adds the
+/// system's current PATH and the usual install folders, so a fresh install is found without
+/// restarting. It only ever adds folders that exist.
+pub fn refresh_path() {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+    let mut extra: Vec<PathBuf> = Vec::new();
+    if let Some(h) = &home {
+        extra.push(h.join(".cargo").join("bin"));
+    }
+    if cfg!(windows) {
+        for hive in ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "HKCU\\Environment"] {
+            if let Ok(o) = Command::new("reg").args(["query", hive, "/v", "Path"]).stdin(Stdio::null()).output() {
+                for line in String::from_utf8_lossy(&o.stdout).lines() {
+                    if let Some(v) = line.trim().strip_prefix("Path").and_then(|r| r.split_once("REG_")).map(|(_, r)| r) {
+                        let v = v.split_once(char::is_whitespace).map(|(_, x)| x.trim()).unwrap_or("");
+                        for part in v.split(';').filter(|p| !p.is_empty()) {
+                            extra.push(PathBuf::from(expand_vars(part)));
+                        }
+                    }
+                }
+            }
+        }
+        for pf in ["ProgramFiles", "ProgramW6432"] {
+            if let Some(p) = std::env::var_os(pf).map(PathBuf::from) {
+                for d in ["LLVM\\bin", "qemu", "Go\\bin", "Zig", "Git\\usr\\bin"] {
+                    extra.push(p.join(d));
+                }
+            }
+        }
+        if let Some(l) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            extra.push(l.join("Microsoft\\WinGet\\Links"));
+        }
+    } else {
+        for d in ["/usr/local/bin", "/opt/homebrew/bin", "/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin", "/usr/local/go/bin", "/usr/lib/llvm/bin", "/snap/bin"] {
+            extra.push(PathBuf::from(d));
+        }
+    }
+    for d in extra {
+        if d.is_dir() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    if let Ok(joined) = std::env::join_paths(dirs) {
+        std::env::set_var("PATH", joined);
+    }
+}
+
+fn expand_vars(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('%') {
+        out.push_str(&rest[..i]);
+        match rest[i + 1..].find('%') {
+            Some(j) => {
+                let name = &rest[i + 1..i + 1 + j];
+                out.push_str(&std::env::var(name).unwrap_or_else(|_| format!("%{name}%")));
+                rest = &rest[i + j + 2..];
+            }
+            None => {
+                out.push_str(&rest[i..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn on_path(tool: &str) -> Option<PathBuf> {
     let exts: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
     std::env::var_os("PATH").and_then(|p| {

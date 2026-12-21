@@ -34,6 +34,14 @@ The own kernel is a small but real command-line system: history (Up/Down), Tab c
 
 You need [QEMU](https://qemu.org) for step 9 (`brew install qemu`, `winget install SoftwareFreedomConservancy.QEMU`, or your Linux package manager).
 
+## Full operating system, library and formats
+
+* **Full operating system** (Desktop step): the stick installs itself on first start with accounts, network setup, settings, files and an App Store. See [docs/FULL-OS.md](docs/FULL-OS.md).
+* **My OS library**: every build is kept; open it to keep editing, copy it or delete it.
+* **Wallpaper pictures** and ready-made **app kinds** (text, command, menu, notepad, calculator, monitor) need no code.
+* **Save as**: `.img`, `.iso` (UEFI CD/DVD, read-only), `.vhd`, `.vmdk` (+ `-flat.vmdk`) and `.ffu` (experimental, unsigned).
+* **Uninstalling**: the Windows uninstaller asks whether to remove the tools OSKit installed. On macOS run `Remove tools.command` first; on Linux use the *Remove the tools OSKit installed* button or `oskit remove-tools`, then remove the package (`sudo apt remove oskit && sudo apt autoremove` also drops recommended packages nothing else needs).
+
 ## QEMU and compilers
 
 OSKit tests systems in QEMU and compiles your own code with the compilers on your computer. You do not have to find them yourself:

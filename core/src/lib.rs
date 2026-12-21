@@ -5,6 +5,7 @@ pub mod recipe;
 pub mod script;
 pub mod security;
 pub mod toolchain;
+pub mod export;
 pub mod tools;
 pub mod usb;
 pub mod vm;

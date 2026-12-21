@@ -18,7 +18,7 @@ We will credit you in the release notes unless you prefer to stay anonymous.
 
 ## Supported versions
 
-Only the latest release receives security fixes while OSKit is on 0.x (currently **0.3.0**). Older versions should be updated.
+Only the latest release receives security fixes while OSKit is on 0.x (currently **0.4.0**). Older versions should be updated.
 
 ## What counts as a security issue
 
@@ -77,3 +77,7 @@ OSKit writes to disks and runs files that may come from other people, so these a
 * The kernel's memory disk is not protected storage: anyone at the keyboard can read it and it is gone after a restart. Do not put secrets in it.
 * **Installing QEMU and compilers.** The Start page can install missing tools with your computer's package manager (winget, Homebrew, apt, dnf, pacman or zypper). OSKit shows the exact commands first and runs them only after you press *Run these commands*. Administrator rights are requested by your system (pkexec, sudo or Windows' own prompt); OSKit never sees your password. The packages come from your package manager's sources and are as trustworthy as those. The Windows setup program offers the same installs as an optional, visible step; the Debian and RPM packages list them as recommended packages; the macOS disk image has an `Install tools.command` helper that asks before it runs.
 * **Random salts.** Password salts come from the operating system's random source.
+* **Removing tools.** `oskit remove-tools` removes only programs that OSKit recorded as installed by itself, using your package manager's own removal command. The Windows uninstaller asks first.
+* **USB writing.** The administrator helper only writes to drives OSKit lists as USB or removable, whatever its command line says, and reports the real reason when it fails.
+* **Full operating system.** Accounts are stored as salted, iterated hashes with a salt from the firmware's random generator. This protects the password, not the files: there is no disk encryption.
+

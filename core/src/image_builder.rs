@@ -180,8 +180,26 @@ fn boot_config(r: &Recipe) -> String {
             lines.push(format!("dk_terminal={}", u8::from(t.terminal)));
             lines.push(format!("dk_info={}", u8::from(t.system_info)));
             lines.push(format!("dk_about={}", u8::from(t.about)));
-            lines.push(format!("app_count={}", k.desktop_apps.len().min(12)));
-            for (i, a) in k.desktop_apps.iter().take(12).enumerate() {
+            if t.full_os {
+                lines.push("os_full=1".into());
+                lines.push(format!("os_min_pw={}", t.min_password.clamp(4, 32)));
+                if !t.os_name.trim().is_empty() {
+                    lines.push(format!("os_name={}", one_line(&t.os_name)));
+                }
+                lines.push(format!("os_host={}", host_name(&r.name)));
+            }
+            lines.push(format!("app_count={}", k.desktop_apps.len().min(24)));
+            for (i, a) in k.desktop_apps.iter().take(24).enumerate() {
+                let kind = if a.kind == crate::recipe::AppKind::Text && !a.command.trim().is_empty() { crate::recipe::AppKind::Command } else { a.kind };
+                lines.push(format!("app{i}_kind={}", kind.key()));
+                lines.push(format!("app{i}_store={}", u8::from(a.in_store)));
+                if !a.description.trim().is_empty() {
+                    lines.push(format!("app{i}_desc={}", one_line(&a.description)));
+                }
+                if !a.items.is_empty() {
+                    let items: Vec<String> = a.items.iter().take(8).map(|m| format!("{}={}", one_line(&m.label), one_line(&m.command))).collect();
+                    lines.push(format!("app{i}_items={}", items.join(";")));
+                }
                 if !a.command.trim().is_empty() {
                     lines.push(format!("app{i}_cmd={}", one_line(&a.command)));
                 }
@@ -405,6 +423,12 @@ pub fn build_initramfs(r: &Recipe, busybox: &[u8], modules: &[(String, Vec<u8>)]
 }
 
 /// Every file that goes on the boot partition.
+fn host_name(n: &str) -> String {
+    let h: String = n.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    let h = h.trim_matches('-');
+    if h.is_empty() { "oskit".into() } else { h.chars().take(20).collect() }
+}
+
 fn collect_files(r: &Recipe, base: Option<&BasePack>, code: &Compiled) -> Result<Vec<(String, Vec<u8>)>> {
     let (efi_name, efi) = match r.arch {
         Arch::X86_64 => ("BOOTX64.EFI", BOOT_X64),
@@ -419,6 +443,13 @@ fn collect_files(r: &Recipe, base: Option<&BasePack>, code: &Compiled) -> Result
         let mut raw = [w.to_le_bytes(), h.to_le_bytes()].concat();
         raw.extend(rgba);
         files.push(("oskit/logo.raw".into(), raw));
+    }
+    if r.kernel.desktop {
+        if let Some((w, h, rgb)) = r.wallpaper_rgb()? {
+            let mut raw = [(w as u16).to_le_bytes(), (h as u16).to_le_bytes()].concat();
+            raw.extend(rgb);
+            files.push(("oskit/wallpaper.raw".into(), raw));
+        }
     }
     if r.kind == Kind::Linux {
         let base = base.context("Linux base files are required.")?;
@@ -731,7 +762,7 @@ mod tests {
         let mut r = Recipe::default();
         r.kind = Kind::Kernel;
         r.kernel.desktop = true;
-        r.kernel.desktop_apps = vec![crate::recipe::DesktopApp { name: "Notes".into(), text: "a\nb".into(), command: String::new() }];
+        r.kernel.desktop_apps = vec![crate::recipe::DesktopApp { name: "Notes".into(), text: "a\nb".into(), ..Default::default() }];
         let cfg = boot_config(&r);
         assert!(cfg.contains("desktop=1") && cfg.contains("app0_name=Notes") && cfg.contains("app0_text=a\\nb"));
     }

@@ -11,6 +11,12 @@ echo "  rustup-init -y --no-modify-path"
 echo "  rustup target add x86_64-unknown-uefi aarch64-unknown-uefi x86_64-unknown-linux-musl aarch64-unknown-linux-musl"
 printf "Continue? (y/n) "; read -r a
 [ "$a" = y ] || { echo "Cancelled."; exit 0; }
-brew install qemu llvm lld go zig rustup && rustup-init -y --no-modify-path \
-  && "$HOME/.cargo/bin/rustup" target add x86_64-unknown-uefi aarch64-unknown-uefi x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+BIN="/Applications/OSKit.app/Contents/MacOS/oskit"
+if [ -x "$BIN" ]; then
+  # OSKit installs them and remembers which, so "Remove tools" can undo exactly that.
+  "$BIN" install-tools
+else
+  brew install qemu llvm lld go zig rustup && rustup-init -y --no-modify-path \
+    && "$HOME/.cargo/bin/rustup" target add x86_64-unknown-uefi aarch64-unknown-uefi x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+fi
 echo "Done. Press Return to close."; read -r _

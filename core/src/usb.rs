@@ -162,21 +162,46 @@ fn sh_quote(s: &str) -> String {
 /// Asks the operating system for administrator rights and re-runs this program
 /// as `<exe> write-usb <image> <device>`.
 pub fn write_image_elevated(image: &Path, drive: &Drive) -> Result<()> {
+    // The helper writes what went wrong into this file so the message can be specific.
+    let log = std::env::temp_dir().join(format!("oskit-usb-{}-{}.log", std::process::id(), crate::security::new_salt()[..8].to_string()));
+    let _ = std::fs::remove_file(&log);
+    let r = elevated_inner(image, drive, &log);
+    let reason = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(&log);
+    match r {
+        Err(e) if !reason.trim().is_empty() => bail!("{} ({e})", reason.trim()),
+        r => r,
+    }
+}
+
+/// Runs inside the administrator helper: frees the drive, then writes and verifies.
+pub fn write_device(image: &Path, device: &str, log: Option<&Path>) -> Result<()> {
+    // Only drives OSKit itself lists (USB / removable) may be written, whatever the command line says.
+    let allowed = list_drives().map(|d| d.iter().any(|x| x.device == device)).unwrap_or(false);
+    let r = (if allowed { Ok(()) } else { Err(anyhow::anyhow!("{device} is not a USB or removable drive that OSKit offers.")) })
+        .and_then(|_| prepare_device(device)).and_then(|_| write_image(image, Path::new(device), &|_, _| {}));
+    if let (Err(e), Some(log)) = (&r, log) {
+        let _ = std::fs::write(log, format!("{e:#}"));
+    }
+    r
+}
+
+fn elevated_inner(image: &Path, drive: &Drive, log: &Path) -> Result<()> {
     // Inside an AppImage the program lives in a mount that administrator accounts cannot
     // enter, so run the .AppImage file itself.
     let exe = match std::env::var_os("APPIMAGE") {
         Some(p) if cfg!(target_os = "linux") => std::path::PathBuf::from(p),
         _ => std::env::current_exe()?,
     };
-    let (image, exe_s) = (image.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned());
+    let (image, exe_s, log_s) = (image.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned(), log.to_string_lossy().into_owned());
     let ok = if cfg!(target_os = "linux") {
-        Command::new("pkexec").arg(&exe).args(["write-usb", &image, &drive.device]).status()?.success()
+        Command::new("pkexec").arg(&exe).args(["write-usb", &image, &drive.device, &log_s]).status()?.success()
     } else if cfg!(target_os = "macos") {
-        let sh = format!("{} write-usb {} {}", sh_quote(&exe_s), sh_quote(&image), sh_quote(&drive.device));
+        let sh = format!("{} write-usb {} {} {}", sh_quote(&exe_s), sh_quote(&image), sh_quote(&drive.device), sh_quote(&log_s));
         let script = format!("do shell script \"{}\" with administrator privileges", sh.replace('\\', "\\\\").replace('"', "\\\""));
         Command::new("osascript").args(["-e", &script]).status()?.success()
     } else {
-        let args = ["write-usb", &image, &drive.device].map(ps_quote).join(",");
+        let args = ["write-usb", &image, &drive.device, &log_s].map(ps_quote).join(",");
         let cmd = format!("$p = Start-Process -FilePath {} -ArgumentList {args} -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode", ps_quote(&exe_s));
         Command::new("powershell").args(["-NoProfile", "-Command", &cmd]).status()?.success()
     };
@@ -186,11 +211,16 @@ pub fn write_image_elevated(image: &Path, drive: &Drive) -> Result<()> {
 
 /// Windows: remove old partitions so the system does not lock the disk.
 pub fn prepare_drive(drive: &Drive) -> Result<()> {
+    prepare_device(&drive.device)
+}
+
+pub fn prepare_device(device: &str) -> Result<()> {
     if cfg!(target_os = "macos") {
-        let id = drive.device.trim_start_matches("/dev/r");
+        let id = device.trim_start_matches("/dev/r");
         Command::new("diskutil").args(["unmountDisk", id]).status()?;
     } else if cfg!(windows) {
-        let n = drive.device.trim_start_matches("\\\\.\\PhysicalDrive");
+        let n = device.trim_start_matches("\\\\.\\PhysicalDrive");
+        ensure!(!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()), "Unexpected drive name.");
         Command::new("powershell").args(["-NoProfile", "-Command",
             &format!("Clear-Disk -Number {n} -RemoveData -RemoveOEM -Confirm:$false")]).status()?;
     }

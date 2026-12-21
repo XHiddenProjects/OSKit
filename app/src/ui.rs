@@ -1,6 +1,6 @@
 use crate::theme::{self, card, muted, notice, ACCENT, BORDER, DANGER, MUTED, OK, WARNING};
 use egui::{Color32, RichText};
-use oskit_core::recipe::{Lang, Program, BootMenu, CustomCommand, DesktopApp, DesktopLayout, KernelFile, DesktopTheme, ExtraFile, MenuEntry, OsFamily, KERNEL_COMMANDS, MEMORY_STEPS};
+use oskit_core::recipe::{AppKind, MenuItem, Lang, Program, BootMenu, CustomCommand, DesktopApp, DesktopLayout, KernelFile, DesktopTheme, ExtraFile, MenuEntry, OsFamily, KERNEL_COMMANDS, MEMORY_STEPS};
 use oskit_core::security::{self, Level};
 use oskit_core::toolchain::{self, Target};
 use oskit_core::script;
@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 #[derive(PartialEq, Clone, Copy)]
 enum Step {
     Start,
+    Library,
     Basics,
     Boot,
     Menu,
@@ -29,6 +30,7 @@ enum Step {
 
 const STEPS: &[(Step, &str, &str)] = &[
     (Step::Start, "Start", "Pick a starting point"),
+    (Step::Library, "My OS library", "Your saved builds: edit or delete"),
     (Step::Basics, "Basics", "Name and computer type"),
     (Step::Boot, "Boot screen", "Design what people see first"),
     (Step::Menu, "Boot menu", "Choices at start-up"),
@@ -49,12 +51,16 @@ enum Msg {
     Compiled(Result<usize, String>),
     Drives(Result<Vec<Drive>, String>),
     Tools(Result<(), String>),
+    Exported(Result<String, String>),
 }
 
 pub struct App {
     tool_status: Vec<(oskit_core::tools::Tool, bool)>,
-    tool_plan: Option<(Vec<Vec<String>>, oskit_core::tools::Manager)>,
+    tool_plan: Option<(Vec<oskit_core::tools::Tool>, Vec<Vec<String>>, oskit_core::tools::Manager, bool)>,
     tool_busy: bool,
+    lib_delete: Option<String>,
+    wallpaper_tex: Option<egui::TextureHandle>,
+    export_format: oskit_core::export::Format,
     step: Step,
     recipe: Recipe,
     saved_path: Option<PathBuf>,
@@ -95,9 +101,10 @@ fn data_dir() -> PathBuf {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> App {
         theme::apply(&cc.egui_ctx);
+        oskit_core::toolchain::refresh_path();
         let (tx, rx) = channel();
         let work = data_dir();
-        let step = match std::env::var("OSKIT_STEP").as_deref() { Ok("basics") => Step::Basics, Ok("boot") => Step::Boot, Ok("menu") => Step::Menu, Ok("desktop") => Step::Desktop, Ok("advanced") => Step::Advanced, Ok("security") => Step::Security, Ok("code") => Step::Code, Ok("system") => Step::System, Ok("test") => Step::Test, Ok("usb") => Step::Usb, Ok("share") => Step::Share, _ => Step::Start };
+        let step = match std::env::var("OSKIT_STEP").as_deref() { Ok("library") => Step::Library, Ok("basics") => Step::Basics, Ok("boot") => Step::Boot, Ok("menu") => Step::Menu, Ok("desktop") => Step::Desktop, Ok("advanced") => Step::Advanced, Ok("security") => Step::Security, Ok("code") => Step::Code, Ok("system") => Step::System, Ok("test") => Step::Test, Ok("usb") => Step::Usb, Ok("share") => Step::Share, _ => Step::Start };
         let mut recipe = Recipe::default();
         if let Ok(k) = std::env::var("OSKIT_DEMO") {
             // For screenshots and documentation: start with an own-kernel recipe.
@@ -107,7 +114,7 @@ impl App {
         }
         App {
             step, recipe, saved_path: None, work, rx, tx,
-            tool_status: oskit_core::tools::Tool::ALL.iter().map(|t| (*t, t.installed())).collect(), tool_plan: None, tool_busy: false,
+            tool_status: oskit_core::tools::Tool::ALL.iter().map(|t| (*t, t.installed())).collect(), tool_plan: None, tool_busy: false, lib_delete: None, wallpaper_tex: None, export_format: oskit_core::export::Format::Img,
             status: String::new(), error: None, busy: None, image: None, image_recipe: None, vm: None, session: None,
             vm_started: None, log_text: String::new(), snapshot_name: "Snapshot 1".into(), drives: vec![], selected_drive: None,
             usb_confirm: String::new(), usb_progress: None, logo_texture: None, raw_text: String::new(), raw_error: None, pw1: String::new(), pw2: String::new(), pw_msg: None, code_trusted: true, compile_out: None,
@@ -199,7 +206,7 @@ impl App {
     }
 
     fn load_recipe(&mut self, path: &Path, import: bool) {
-        match Recipe::import(path) {
+        match if import { Recipe::import(path) } else { Recipe::load(path) } {
             Ok(r) => {
                 self.code_trusted = !image_builder::has_code(&r);
                 self.recipe = r;
@@ -216,7 +223,7 @@ impl App {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Step(s) => self.busy = Some(format!("{s}...")),
-                Msg::Built(Ok(p)) => { self.busy = None; self.image = Some(p); self.image_recipe = Some(self.recipe.clone()); self.status = "Ready.".into(); }
+                Msg::Built(Ok(p)) => { self.busy = None; let _ = self.library_save(); self.image = Some(p); self.image_recipe = Some(self.recipe.clone()); self.status = "Ready.".into(); }
                 Msg::Built(Err(e)) => { self.busy = None; self.error = Some(e); }
                 Msg::Compiled(r) => {
                     self.busy = None;
@@ -226,11 +233,12 @@ impl App {
                     self.usb_progress = None; self.busy = None;
                     match r { Ok(()) => self.status = "Done! Your USB stick is ready. Remove it safely, then boot a computer from it.".into(), Err(e) => self.error = Some(e) }
                 }
+                Msg::Exported(r) => { self.busy = None; match r { Ok(p) => self.status = format!("Saved {p}"), Err(e) => self.error = Some(e) } }
                 Msg::Tools(r) => {
                     self.tool_busy = false;
                     self.tool_status = oskit_core::tools::Tool::ALL.iter().map(|t| (*t, t.installed())).collect();
                     match r {
-                        Ok(()) => self.status = "Installed. If a tool still shows as missing, close and reopen OSKit so it can find the new programs.".into(),
+                        Ok(()) => self.status = "Done.".into(),
                         Err(e) => self.error = Some(e),
                     }
                 }
@@ -547,7 +555,7 @@ impl eframe::App for App {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 for (n, (s, name, hint)) in STEPS.iter().enumerate() {
-                    match n { 0 => theme::section_label(ui, "START"), 2 => theme::section_label(ui, "DESIGN"), 5 => theme::section_label(ui, "SYSTEM"), 9 => theme::section_label(ui, "TEST AND SHIP"), _ => {} }
+                    match n { 0 => theme::section_label(ui, "START"), 3 => theme::section_label(ui, "DESIGN"), 6 => theme::section_label(ui, "SYSTEM"), 10 => theme::section_label(ui, "TEST AND SHIP"), _ => {} }
                     let sel = self.step == *s;
                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
                     let p = ui.painter();
@@ -588,6 +596,7 @@ impl eframe::App for App {
                 }
                 match self.step {
                     Step::Start => self.page_start(ui),
+                    Step::Library => self.page_library(ui),
                     Step::Basics => self.page_basics(ui),
                     Step::Boot => self.page_boot(ui),
                     Step::Menu => self.page_menu(ui),
@@ -612,6 +621,67 @@ impl App {
     fn next(&mut self, ui: &mut egui::Ui, to: Step, label: &str) {
         ui.add_space(10.0);
         if ui.add(theme::primary(label)).clicked() { self.step = to; }
+    }
+
+    fn library_dir(&self) -> PathBuf {
+        let d = self.work.join("library");
+        let _ = std::fs::create_dir_all(&d);
+        d
+    }
+
+    /// Keeps the current recipe in the library (one entry per name).
+    fn library_save(&mut self) -> anyhow::Result<PathBuf> {
+        let p = self.library_dir().join(format!("{}.oskit", self.recipe.slug()));
+        self.recipe.save(&p)?;
+        self.saved_path = Some(p.clone());
+        Ok(p)
+    }
+
+    fn page_library(&mut self, ui: &mut egui::Ui) {
+        heading(ui, "My OS library", "Every system you build is kept here. Open one to keep editing it, copy it, or delete it.");
+        let dir = self.library_dir();
+        let mut entries: Vec<(PathBuf, Recipe, std::time::SystemTime)> = std::fs::read_dir(&dir).into_iter().flatten().flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "oskit"))
+            .filter_map(|e| { let r = Recipe::load(&e.path()).ok()?; let t = e.metadata().ok()?.modified().ok()?; Some((e.path(), r, t)) })
+            .collect();
+        entries.sort_by(|a, b| b.2.cmp(&a.2));
+        if ui.add(theme::primary("Save what I am editing to the library")).clicked() {
+            match self.library_save() { Ok(_) => self.status = format!("Saved \"{}\" to the library.", self.recipe.name), Err(e) => self.fail(e) }
+        }
+        ui.add_space(8.0);
+        if entries.is_empty() { muted(ui, "Nothing here yet. Systems appear here when you build them, or when you save them with the button above."); }
+        let mut open = None; let mut copy = None; let mut delete = None;
+        for (path, r, t) in &entries {
+            card(ui, &r.name, "", |ui| {
+                let age = t.elapsed().map(|d| d.as_secs()).unwrap_or(0);
+                let when = if age < 90 { "just now".to_string() } else if age < 5400 { format!("{} minutes ago", age / 60) } else if age < 172_800 { format!("{} hours ago", age / 3600) } else { format!("{} days ago", age / 86400) };
+                let built = self.work.join("builds").join(r.slug()).is_dir();
+                ui.label(RichText::new(format!("{}  ·  {}  ·  saved {}  ·  {}", match r.kind { Kind::Kernel => if r.kernel.desktop_theme.full_os && r.kernel.desktop { "Full operating system" } else { "Own kernel" }, Kind::Linux => "Linux", Kind::Iso => "Existing OS" }, r.arch.label(), when, if built { "built" } else { "not built yet" })).color(MUTED));
+                ui.horizontal(|ui| {
+                    if ui.add(theme::primary("Open and edit")).clicked() { open = Some(path.clone()); }
+                    if ui.button("Make a copy").clicked() { copy = Some(path.clone()); }
+                    if self.lib_delete.as_deref() == path.to_str() {
+                        if ui.add(egui::Button::new(RichText::new("Yes, delete it").color(Color32::WHITE)).fill(DANGER)).clicked() { delete = Some((path.clone(), r.slug())); }
+                        if ui.button("Keep it").clicked() { self.lib_delete = None; }
+                    } else if ui.button("Delete").clicked() { self.lib_delete = path.to_str().map(String::from); }
+                });
+            });
+        }
+        if let Some(p) = open { self.load_recipe(&p, false); }
+        if let Some(p) = copy {
+            if let Ok(mut r) = Recipe::load(&p) {
+                r.name = format!("{} copy", r.name.chars().take(40).collect::<String>());
+                let q = dir.join(format!("{}.oskit", r.slug()));
+                match r.save(&q) { Ok(()) => self.status = format!("Made \"{}\".", r.name), Err(e) => self.fail(e) }
+            }
+        }
+        if let Some((p, slug)) = delete {
+            self.lib_delete = None;
+            let builds = self.work.join("builds").join(&slug);
+            let _ = std::fs::remove_file(&p);
+            if builds.is_dir() && builds.starts_with(&self.work) { let _ = std::fs::remove_dir_all(&builds); }
+            self.status = "Deleted.".into();
+        }
     }
 
     fn page_start(&mut self, ui: &mut egui::Ui) {
@@ -643,7 +713,7 @@ impl App {
                             Some(m) => {
                                 let cmds = tools::commands(tool, m);
                                 if cmds.is_empty() { ui.label(RichText::new("install it from its website").color(MUTED)); }
-                                else if ui.button("Install").clicked() { self.tool_plan = Some((cmds, m)); }
+                                else if ui.button("Install").clicked() { self.tool_plan = Some((vec![tool], cmds, m, false)); }
                             }
                             None => { ui.label(RichText::new("no package manager found").color(MUTED)); }
                         }
@@ -651,27 +721,40 @@ impl App {
                 });
             }
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let missing: Vec<Tool> = self.tool_status.iter().filter(|(_, ok)| !ok).map(|(t, _)| *t).collect();
                 if let (Some(m), false) = (manager, missing.is_empty()) {
                     if ui.add_enabled(!self.tool_busy, theme::primary("Install everything that is missing")).clicked() {
                         let all: Vec<Vec<String>> = missing.iter().flat_map(|t| tools::commands(*t, m)).collect();
-                        if !all.is_empty() { self.tool_plan = Some((all, m)); }
+                        if !all.is_empty() { self.tool_plan = Some((missing.clone(), all, m, false)); }
                     }
                 }
                 if ui.button("Check again").clicked() { self.tool_status = Tool::ALL.iter().map(|t| (*t, t.installed())).collect(); }
-                if self.tool_busy { ui.spinner(); ui.label("Installing... this can take several minutes."); }
+                let recorded = tools::recorded();
+                if let (Some(m), false) = (manager, recorded.is_empty()) {
+                    if ui.add_enabled(!self.tool_busy, egui::Button::new("Remove the tools OSKit installed")).clicked() {
+                        let cmds: Vec<Vec<String>> = recorded.iter().flat_map(|t| tools::removal_commands(*t, m)).collect();
+                        self.tool_plan = Some((recorded, cmds, m, true));
+                    }
+                }
+                if self.tool_busy { ui.spinner(); ui.label("Working... this can take several minutes."); }
             });
-            if let Some((cmds, m)) = self.tool_plan.clone() {
+            if let Some((list, cmds, m, remove)) = self.tool_plan.clone() {
                 ui.separator();
                 ui.label(RichText::new(format!("These commands will be run with {}:", m.label())).strong());
                 ui.add(egui::TextEdit::multiline(&mut tools::describe(&cmds, m).as_str()).code_editor().desired_rows(cmds.len().clamp(2, 8)).desired_width(f32::INFINITY));
-                muted(ui, "They download programs from the internet. Windows and macOS may ask for permission, and Linux asks for your password in its own window: OSKit never sees it.");
+                muted(ui, if remove { "Only programs that OSKit itself installed are removed. Linux asks for your password in its own window: OSKit never sees it." } else { "They download programs from the internet. Windows and macOS may ask for permission, and Linux asks for your password in its own window: OSKit never sees it." });
                 ui.horizontal(|ui| {
                     if ui.add(theme::primary("Run these commands")).clicked() {
                         self.tool_plan = None; self.tool_busy = true; self.error = None;
                         let tx = self.tx.clone();
-                        std::thread::spawn(move || { let _ = tx.send(Msg::Tools(tools::run(&cmds, m, &|_| {}).map_err(|e| format!("{e:#}")))); });
+                        std::thread::spawn(move || {
+                            let r = if remove {
+                                let failed = tools::remove_recorded(m, &|_| {});
+                                if failed.is_empty() { Ok(()) } else { Err(format!("Could not remove everything:\n{}", failed.join("\n"))) }
+                            } else { tools::install(&list, m, &|_| {}).map_err(|e| format!("{e:#}")) };
+                            let _ = tx.send(Msg::Tools(r));
+                        });
                     }
                     if ui.button("Cancel").clicked() { self.tool_plan = None; }
                 });
@@ -883,7 +966,40 @@ impl App {
                 if standalone { muted(ui, "The desktop needs the firmware: turn off standalone mode (System page) to use it."); }
                 muted(ui, "Controlled with the keyboard: arrows move, Enter opens, Esc closes. Your boot menu choice, password and own program run before it.");
             });
+            card(ui, "Full operating system", "Turn the desktop into a complete system that installs itself on first start.", |ui| {
+                let t = &mut self.recipe.kernel.desktop_theme;
+                theme::switch(ui, &mut t.full_os, "Full operating system (installer, accounts, settings, files, App Store)");
+                if t.full_os {
+                    ui.horizontal(|ui| { ui.label("System name:"); ui.add(egui::TextEdit::singleline(&mut t.os_name).desired_width(200.0).hint_text("(the boot screen title)")); });
+                    t.os_name = t.os_name.chars().filter(|c| !c.is_control()).take(24).collect();
+                    ui.horizontal(|ui| { ui.label("Shortest password:"); ui.add(egui::DragValue::new(&mut t.min_password).range(4..=32).suffix(" characters")); });
+                    muted(ui, "The first time it starts from the USB stick or disk, people go through setup: time zone, computer name, an administrator account and network settings. Everything is saved on the stick itself (\\oskit\\data). Then it asks for the password at every start. Settings has accounts, network, look, date and time; Files and the App Store are built in. Use a USB stick or disk image for this: a CD/DVD (.iso) cannot save anything.");
+                    muted(ui, "Control: Tab or arrows move, Enter chooses, Esc goes back. A mouse is not supported yet. The network step sets the firmware's own network stack (DHCP or a fixed address); apps that use the internet are not included.");
+                }
+            });
         }
+        card(ui, "Wallpaper picture", "Use your own picture instead of the gradient (PNG or JPEG, up to 5 MB). It is shrunk to fit and stretched to cover the screen.", |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Use a picture as wallpaper...").clicked() {
+                    if let Some(p) = rfd::FileDialog::new().add_filter("Picture", &["png", "jpg", "jpeg"]).pick_file() {
+                        match self.recipe.set_wallpaper_file(&p) { Ok(()) => self.wallpaper_tex = None, Err(e) => self.error = Some(format!("{e:#}")) }
+                    }
+                }
+                if self.recipe.kernel.desktop_theme.wallpaper_image.is_some() {
+                    ui.label(RichText::new("A picture is used (it covers the gradient).").color(MUTED));
+                    if ui.button("Remove picture").clicked() { self.recipe.kernel.desktop_theme.wallpaper_image = None; self.wallpaper_tex = None; }
+                }
+            });
+            if self.wallpaper_tex.is_none() {
+                if let Ok(Some((w, h, rgb))) = self.recipe.wallpaper_rgb() {
+                    let img = egui::ColorImage::from_rgb([w as usize, h as usize], &rgb);
+                    self.wallpaper_tex = Some(ui.ctx().load_texture("wallpaper", img, Default::default()));
+                }
+            }
+            if let (Some(tex), true) = (&self.wallpaper_tex, self.recipe.kernel.desktop_theme.wallpaper_image.is_some()) {
+                ui.add(egui::Image::new(tex).max_height(120.0).corner_radius(8.0));
+            }
+        });
         let k = &mut self.recipe.kernel;
         let t = &mut k.desktop_theme;
         card(ui, "Preview", "", |ui| { desktop_preview(ui, t, &k.desktop_apps, &self.recipe.boot.title); });
@@ -918,7 +1034,7 @@ impl App {
                 ui.label("Icon size:");
                 for (n, name) in [(1u8, "Small"), (2, "Normal"), (3, "Large")] { ui.selectable_value(&mut t.icon_size, n, name); }
             });
-            if ui.button("Reset the look").clicked() { *t = DesktopTheme::default(); }
+            if ui.button("Reset the look").clicked() { let keep = (t.wallpaper_image.clone(), t.full_os, t.os_name.clone(), t.min_password); *t = DesktopTheme::default(); (t.wallpaper_image, t.full_os, t.os_name, t.min_password) = keep; }
         });
         card(ui, "Bar and clock", "", |ui| {
             ui.horizontal(|ui| { ui.label("Text at the left:"); ui.add(egui::TextEdit::singleline(&mut t.label).desired_width(200.0).hint_text("(the system name)")); });
@@ -933,22 +1049,55 @@ impl App {
             theme::switch(ui, &mut t.about, "About");
             ui.separator();
             let mut remove = None;
+            let full = t.full_os;
             for (i, a) in k.desktop_apps.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut a.name).desired_width(150.0).hint_text("App name"));
-                    a.name = a.name.chars().filter(|c| !c.is_control()).take(16).collect();
-                    ui.label("runs command:");
-                    ui.add(egui::TextEdit::singleline(&mut a.command).desired_width(180.0).hint_text("(none: show the text)"));
-                    a.command = a.command.chars().filter(|c| !c.is_control()).take(100).collect();
-                    if ui.button("Remove").clicked() { remove = Some(i); }
+                egui::Frame::new().fill(Color32::from_white_alpha(6)).corner_radius(8.0).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut a.name).desired_width(150.0).hint_text("App name"));
+                        a.name = a.name.chars().filter(|c| !c.is_control() && *c != '=' && *c != ';').take(16).collect();
+                        egui::ComboBox::from_id_salt(("appkind", i)).selected_text(a.kind.label()).show_ui(ui, |ui| {
+                            for kd in AppKind::ALL { ui.selectable_value(&mut a.kind, kd, kd.label()); }
+                        });
+                        if ui.button("Remove").clicked() { remove = Some(i); }
+                    });
+                    match a.kind {
+                        AppKind::Text => {
+                            ui.add(egui::TextEdit::multiline(&mut a.text).desired_rows(3).desired_width(f32::INFINITY).hint_text("Text shown in the window"));
+                        }
+                        AppKind::Command => {
+                            command_picker(ui, ("cmd", i), &mut a.command);
+                        }
+                        AppKind::Menu => {
+                            let mut del = None;
+                            for (n, m) in a.items.iter_mut().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut m.label).desired_width(140.0).hint_text("Entry name"));
+                                    m.label = m.label.chars().filter(|c| !c.is_control() && *c != '=' && *c != ';').take(24).collect();
+                                    command_picker(ui, ("menu", i * 100 + n), &mut m.command);
+                                    if ui.small_button("x").clicked() { del = Some(n); }
+                                });
+                            }
+                            if let Some(n) = del { a.items.remove(n); }
+                            if a.items.len() < 8 && ui.button("Add an entry").clicked() { a.items.push(MenuItem { label: "System info".into(), command: "sysinfo".into() }); }
+                        }
+                        AppKind::Notes => { muted(ui, if full { "A notepad. What is typed is saved as a file you can find in Files." } else { "A notepad (text is kept only in the full operating system; here it is a page)." }); }
+                        AppKind::Calc => { muted(ui, "A calculator: + - * / % and brackets (whole numbers). Full operating system only."); }
+                        AppKind::Monitor => { muted(ui, "Shows memory, screen, accounts and network adapters. Full operating system only."); }
+                    }
+                    if full {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut a.description).desired_width(260.0).hint_text("One line for the App Store"));
+                            a.description = a.description.chars().filter(|c| !c.is_control()).take(60).collect();
+                            theme::switch(ui, &mut a.in_store, "Install from the App Store");
+                        });
+                    }
                 });
-                if a.command.trim().is_empty() {
-                    ui.add(egui::TextEdit::multiline(&mut a.text).desired_rows(3).desired_width(f32::INFINITY).hint_text("Text shown in the window"));
-                }
+                ui.add_space(4.0);
             }
             if let Some(i) = remove { k.desktop_apps.remove(i); }
-            if k.desktop_apps.len() < 12 && ui.button("Add an app").clicked() {
-                k.desktop_apps.push(DesktopApp { name: "Notes".into(), text: "Write something here.".into(), command: String::new() });
+            if k.desktop_apps.len() < 24 && ui.button("Add an app").clicked() {
+                k.desktop_apps.push(DesktopApp { name: "Notes".into(), text: "Write something here.".into(), ..Default::default() });
             }
         });
         self.next(ui, Step::System, "Next: system  >");
@@ -1382,9 +1531,22 @@ impl App {
                 let tx = self.tx.clone();
                 std::thread::spawn(move || { let _ = tx.send(Msg::Drives(usb::list_drives().map_err(|e| format!("{e:#}")))); });
             }
-            if ui.button("Save as disk image (.img)...").clicked() {
-                if let Some(p) = rfd::FileDialog::new().set_file_name(format!("{}.img", self.recipe.slug())).save_file() {
-                    match std::fs::copy(&source, &p) { Ok(_) => self.status = format!("Saved {}", p.display()), Err(e) => self.fail(e) }
+        });
+        card(ui, "Save as a disk or disc image", "Pick a format for virtual machines, other tools or a CD/DVD.", |ui| {
+            use oskit_core::export::Format;
+            egui::ComboBox::from_label("Format").selected_text(self.export_format.label()).width(380.0).show_ui(ui, |ui| {
+                for f in Format::ALL { ui.selectable_value(&mut self.export_format, f, f.label()); }
+            });
+            if self.export_format == Format::Iso { muted(ui, "A disc cannot be written to, so a full operating system started from it cannot save its accounts or files. Use .img or a USB stick for that."); }
+            if self.export_format == Format::Ffu { muted(ui, "Experimental: the file is not signed and has not been checked with Microsoft's tools."); }
+            if self.export_format == Format::Vmdk { muted(ui, "This makes two files side by side: NAME.vmdk and NAME-flat.vmdk. Keep them together."); }
+            if ui.add_enabled(self.busy.is_none(), theme::primary("Save as...")).clicked() {
+                let f = self.export_format;
+                if let Some(p) = rfd::FileDialog::new().add_filter(f.ext(), &[f.ext()]).set_file_name(format!("{}.{}", self.recipe.slug(), f.ext())).save_file() {
+                    let p = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case(f.ext())) { p } else { p.with_extension(f.ext()) };
+                    self.busy = Some("Saving...".into());
+                    let (tx, src) = (self.tx.clone(), source.clone());
+                    std::thread::spawn(move || { let _ = tx.send(Msg::Exported(oskit_core::export::export(&src, f, &p).map(|_| p.display().to_string()).map_err(|e| format!("{e:#}")))); });
                 }
             }
         });
@@ -1404,7 +1566,7 @@ impl App {
                 self.busy = Some("Writing... a password may be requested. Do not remove the stick.".into());
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
-                    let r = usb::prepare_drive(&d).and_then(|_| usb::write_image_elevated(&source, &d));
+                    let r = usb::write_image_elevated(&source, &d);
                     let _ = tx.send(Msg::UsbDone(r.map_err(|e| format!("{e:#}"))));
                 });
             }
@@ -1427,6 +1589,17 @@ impl App {
         });
         ui.label(RichText::new("Shared recipes never include your files, and an imported recipe cannot point to files on your computer.").weak());
     }
+}
+
+/// A command typed by hand or picked from the kernel's list, so nobody has to remember names.
+fn command_picker(ui: &mut egui::Ui, id: (&str, usize), value: &mut String) {
+    ui.add(egui::TextEdit::singleline(value).desired_width(150.0).hint_text("command"));
+    *value = value.chars().filter(|c| !c.is_control() && *c != ';').take(100).collect();
+    egui::ComboBox::from_id_salt(id).selected_text("pick").width(90.0).show_ui(ui, |ui| {
+        for c in KERNEL_COMMANDS.iter().copied().chain(["help"]) {
+            if ui.selectable_label(false, c).clicked() { *value = c.to_string(); }
+        }
+    });
 }
 
 fn host_arch() -> Arch {

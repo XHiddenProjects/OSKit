@@ -66,7 +66,7 @@ fn main() -> anyhow::Result<()> {
             r.kind = Kind::Kernel;
             r.kernel.desktop = true;
             r.boot.gradient = true;
-            r.kernel.desktop_apps = vec![oskit_core::recipe::DesktopApp { name: "Notes".into(), text: "Hello from a desktop app.\nSecond line.".into(), command: String::new() }];
+            r.kernel.desktop_apps = vec![oskit_core::recipe::DesktopApp { name: "Notes".into(), text: "Hello from a desktop app.\nSecond line.".into(), ..Default::default() }];
         }
         "deskdock" | "desksidebar" | "deskmobile" => {
             use oskit_core::recipe::DesktopLayout;
@@ -77,7 +77,16 @@ fn main() -> anyhow::Result<()> {
             t.corners = 2;
             t.controls_left = a[2] == "deskdock";
             t.icon_size = if a[2] == "deskmobile" { 3 } else { 2 };
-            r.kernel.desktop_apps = vec![oskit_core::recipe::DesktopApp { name: "Notes".into(), text: "Hello from a desktop app.\nSecond line.".into(), command: String::new() }];
+            r.kernel.desktop_apps = vec![oskit_core::recipe::DesktopApp { name: "Notes".into(), text: "Hello from a desktop app.\nSecond line.".into(), ..Default::default() }];
+        }
+        "fullos" => {
+            r = Recipe::templates().into_iter().find(|t| t.0 == "Full operating system").unwrap().2;
+            r.arch = arch;
+            r.boot.seconds = 1;
+            r.kernel.desktop_theme.min_password = 8;
+            let wp = std::env::temp_dir().join(format!("wall-{}.png", std::process::id()));
+            image::RgbImage::from_fn(640, 360, |x, y| image::Rgb([(x / 3) as u8, (y / 2) as u8, 160])).save(&wp).unwrap();
+            r.set_wallpaper_file(&wp).unwrap();
         }
         "desk2" => {
             use oskit_core::recipe::DesktopApp;
@@ -92,8 +101,8 @@ fn main() -> anyhow::Result<()> {
             t.wallpaper2 = [90, 30, 90];
             t.label = "My Desk".into();
             r.kernel.desktop_apps = vec![
-                DesktopApp { name: "Notes".into(), text: "note".into(), command: String::new() },
-                DesktopApp { name: "Sys".into(), text: String::new(), command: "sysinfo".into() },
+                DesktopApp { name: "Notes".into(), text: "note".into(), ..Default::default() },
+                DesktopApp { name: "Sys".into(), command: "sysinfo".into(), ..Default::default() },
             ];
         }
         "advanced" => {
@@ -126,7 +135,7 @@ fn main() -> anyhow::Result<()> {
     o.headless = true;
     o.qmp_port = Some(14000 + std::process::id() as u16 % 1000);
     let mut v = vm::Vm::start(Some(&sess.layer()), &dir, &o)?;
-    let want = if a[2] == "programs" { "programs-done" } else if a[2] == "login" { "OSKIT_UNLOCKED" } else if a[2] == "desktop" || a[2].starts_with("desk") && a[2] != "desk2" { "OSKIT_APP Notes" } else if a[2] == "desk2" { "OSKIT_APP Sys" } else if a[2] == "secure" { "Password:" } else if a[2] == "menu" { "OSKIT_MENU entry=1" } else if a[2] == "menutimeout" { "OSKIT_MENU entry=2" } else if r.kind == Kind::Linux { "BusyBox v1" } else if r.kernel.standalone { "OSKIT_STANDALONE" } else { "OSKIT_READY" };
+    let want = if a[2] == "programs" { "programs-done" } else if a[2] == "login" { "OSKIT_UNLOCKED" } else if a[2] == "desktop" || a[2].starts_with("desk") && a[2] != "desk2" { "OSKIT_APP Notes" } else if a[2] == "desk2" { "OSKIT_APP Sys" } else if a[2] == "secure" { "Password:" } else if a[2] == "fullos" { "OSKIT_OS" } else if a[2] == "menu" { "OSKIT_MENU entry=1" } else if a[2] == "menutimeout" { "OSKIT_MENU entry=2" } else if r.kind == Kind::Linux { "BusyBox v1" } else if r.kernel.standalone { "OSKIT_STANDALONE" } else { "OSKIT_READY" };
     let t = if arch == Arch::Aarch64 { 300 } else { 120 };
     std::thread::sleep(Duration::from_millis(500));
     eprintln!("qemu said: {}", v.error_text());
@@ -203,6 +212,78 @@ fn main() -> anyhow::Result<()> {
         }
         std::thread::sleep(Duration::from_secs(2));
         v.send_text(&format!("{}\n", test_password()))?;
+    }
+    if a[2] == "fullos" {
+        let pw = test_password();
+        v.wait_for("OSKIT_OS", Duration::from_secs(90));
+        std::thread::sleep(Duration::from_secs(3));
+        if let Some(p) = a.get(3) {
+            v.screenshot(std::path::Path::new(&format!("{p}.1welcome.ppm")))?;
+        }
+        let key = |v: &vm::Vm, k: &str| -> anyhow::Result<()> { v.send_key(k)?; std::thread::sleep(Duration::from_millis(350)); Ok(()) };
+        key(&v, "ret")?; // Get started
+        for _ in 0..3 { key(&v, "ret")?; } // region: zone, clock, continue
+        for _ in 0..2 { key(&v, "ret")?; } // computer name: field, continue
+        v.send_text("Tester")?; key(&v, "tab")?;
+        v.send_text("tester")?; key(&v, "tab")?;
+        v.send_text(&pw)?; key(&v, "tab")?;
+        v.send_text(&pw)?; key(&v, "tab")?;
+        if let Some(p) = a.get(3) {
+            v.screenshot(std::path::Path::new(&format!("{p}.2account.ppm")))?;
+        }
+        key(&v, "ret")?; // create account
+        key(&v, "esc")?; // skip network
+        for _ in 0..4 { key(&v, "ret")?; } // apps
+        if let Some(p) = a.get(3) {
+            v.screenshot(std::path::Path::new(&format!("{p}.3apps.ppm")))?;
+        }
+        key(&v, "ret")?; // continue -> install
+        let installed = v.wait_for("OSKIT_INSTALLED", Duration::from_secs(60));
+        std::thread::sleep(Duration::from_secs(1));
+        key(&v, "ret")?; // all done
+        let signin = v.wait_for("OSKIT_SIGNIN", Duration::from_secs(20));
+        std::thread::sleep(Duration::from_secs(1));
+        v.send_text("wrong-password-1")?; key(&v, "ret")?; key(&v, "ret")?;
+        std::thread::sleep(Duration::from_secs(2));
+        let refused = !v.log_text().contains("OSKIT_SIGNED_IN");
+        v.send_text(&pw)?; key(&v, "ret")?; key(&v, "ret")?;
+        let signed = v.wait_for("OSKIT_SIGNED_IN", Duration::from_secs(60));
+        std::thread::sleep(Duration::from_secs(1));
+        if let Some(p) = a.get(3) {
+            v.screenshot(std::path::Path::new(&format!("{p}.4home.ppm")))?;
+        }
+        key(&v, "ret")?; // Files
+        let files = v.wait_for("OSKIT_APP Files", Duration::from_secs(10));
+        std::thread::sleep(Duration::from_secs(1));
+        if let Some(p) = a.get(3) {
+            v.screenshot(std::path::Path::new(&format!("{p}.5files.ppm")))?;
+        }
+        key(&v, "esc")?;
+        key(&v, "right")?; key(&v, "ret")?; // Settings
+        let settings = v.wait_for("OSKIT_APP Settings", Duration::from_secs(10));
+        key(&v, "ret")?; // Accounts
+        std::thread::sleep(Duration::from_secs(1));
+        if let Some(p) = a.get(3) {
+            v.screenshot(std::path::Path::new(&format!("{p}.6accounts.ppm")))?;
+        }
+        eprintln!("installed={installed} signin={signin} wrong-refused={refused} signed={signed} files={files} settings={settings}");
+        let first = installed && signin && refused && signed && files && settings;
+        // Second start from the same disk: it must remember the account and not install again.
+        drop(v);
+        std::thread::sleep(Duration::from_secs(2));
+        let mut o2 = vm::Options::new(arch, 1024, 2, dir.join("serial2.log"));
+        o2.headless = true;
+        o2.qmp_port = Some(15000 + std::process::id() as u16 % 1000);
+        let mut v2 = vm::Vm::start(Some(&sess.layer()), &dir, &o2)?;
+        let again = v2.wait_for("OSKIT_SIGNIN", Duration::from_secs(90));
+        let reinstalled = v2.log_text().contains("OSKIT_INSTALLED");
+        std::thread::sleep(Duration::from_secs(2));
+        v2.send_text(&pw)?; key(&v2, "ret")?; key(&v2, "ret")?;
+        let again_in = v2.wait_for("OSKIT_SIGNED_IN", Duration::from_secs(60));
+        eprintln!("second boot: signin={again} reinstalled={reinstalled} signed={again_in}");
+        let ok = first && again && !reinstalled && again_in;
+        eprintln!("{}", if ok { "PASS: full operating system installed, signed in, remembered" } else { "FAIL: full operating system" });
+        std::process::exit(i32::from(!ok));
     }
     if a[2] == "advanced" {
         v.wait_for("OSKIT_STANDALONE", Duration::from_secs(60));

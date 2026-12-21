@@ -12,7 +12,7 @@ fn hex(bytes: &[u8], out: &mut [u8; 64]) {
     }
 }
 
-fn hash(salt: &str, password: &str, rounds: u64) -> [u8; 64] {
+pub fn hash(salt: &str, password: &str, rounds: u64) -> [u8; 64] {
     let mut h = [0u8; 64];
     let mut s = Sha256::new();
     s.update(salt.as_bytes());

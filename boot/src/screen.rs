@@ -11,6 +11,11 @@ const MARGIN: usize = 16;
 
 pub struct Screen {
     fb: *mut u32,
+    /// Firmware that only offers block transfers (no direct memory): the picture is sent with `present`.
+    gop: Option<uefi::boot::ScopedProtocol<GraphicsOutput>>,
+    dirty: bool,
+    /// Off-screen copy used by the full desktop so redraws do not flicker (empty = draw directly).
+    back: alloc::vec::Vec<u32>,
     pub w: usize,
     pub h: usize,
     stride: usize,
@@ -25,18 +30,56 @@ pub struct Screen {
 
 impl Screen {
     /// `None` when the machine has no linear framebuffer; serial still works then.
+    /// Why `open` gives nothing (for the log).
+    pub fn why() -> alloc::string::String {
+        use alloc::format;
+        let Ok(hs) = boot::find_handles::<GraphicsOutput>() else { return "no graphics handles".into() };
+        let mut t = format!("{} handles", hs.len());
+        for h in hs {
+            match boot::open_protocol_exclusive::<GraphicsOutput>(h) {
+                Ok(g) => t.push_str(&format!(" [exclusive ok {:?} {:?}]", g.current_mode_info().pixel_format(), g.current_mode_info().resolution())),
+                Err(e) => t.push_str(&format!(" [exclusive failed {:?}]", e.status())),
+            }
+        }
+        t
+    }
+
     pub fn open() -> Option<Screen> {
-        let handle = boot::get_handle_for_protocol::<GraphicsOutput>().ok()?;
-        let mut gop = boot::open_protocol_exclusive::<GraphicsOutput>(handle).ok()?;
+        // Prefer an exclusive open. Some firmware (ARM64) keeps its own console open on the
+        // video card, so fall back to sharing it.
+        let handles = boot::find_handles::<GraphicsOutput>().ok()?;
+        let mut gop = None;
+        for h in handles.iter().copied() {
+            if let Ok(g) = boot::open_protocol_exclusive::<GraphicsOutput>(h) {
+                gop = Some(g);
+                break;
+            }
+        }
+        if gop.is_none() {
+            for h in handles.iter().copied() {
+                // SAFETY: the protocol stays installed while OSKit runs; only this program draws.
+                let g = unsafe { boot::open_protocol::<GraphicsOutput>(boot::OpenProtocolParams { handle: h, agent: boot::image_handle(), controller: None }, boot::OpenProtocolAttributes::GetProtocol) };
+                if let Ok(g) = g {
+                    gop = Some(g);
+                    break;
+                }
+            }
+        }
+        let mut gop = gop?;
         let info = gop.current_mode_info();
+        let (w, h) = info.resolution();
+        if info.pixel_format() == PixelFormat::BltOnly {
+            let mut s = Screen { fb: core::ptr::null_mut(), gop: Some(gop), dirty: true, back: alloc::vec![0; w * h], w, h, stride: w, bgr: true, fg: 0xffffff, bg: 0, scale: 1, x: 0, y: 0 };
+            s.dirty = true;
+            return Some(s);
+        }
         let bgr = match info.pixel_format() {
             PixelFormat::Bgr => true,
             PixelFormat::Rgb => false,
             _ => return None,
         };
-        let (w, h) = info.resolution();
         let fb = gop.frame_buffer().as_mut_ptr().cast::<u32>();
-        Some(Screen { fb, w, h, stride: info.stride(), bgr, fg: 0xffffff, bg: 0, scale: 1, x: 0, y: 0 })
+        Some(Screen { fb, gop: None, dirty: false, back: alloc::vec::Vec::new(), w, h, stride: info.stride(), bgr, fg: 0xffffff, bg: 0, scale: 1, x: 0, y: 0 })
     }
 
     fn native(&self, rgb: u32) -> u32 {
@@ -47,14 +90,107 @@ impl Screen {
         }
     }
 
+    /// Draw into memory first; call `present` to show it. Not available after boot services end.
+    pub fn use_back_buffer(&mut self) {
+        if self.back.is_empty() {
+            self.back = alloc::vec![0; self.stride * self.h];
+        }
+    }
+
+    /// Back to drawing straight onto the screen (needed for text consoles and standalone mode).
+    pub fn direct(&mut self) {
+        if self.gop.is_none() {
+            self.back = alloc::vec::Vec::new();
+        }
+    }
+
+    /// Copies a ready-made picture (0xRRGGBB values, `self.w * self.h` of them) into the back buffer.
+    pub fn blit(&mut self, rgb: &[u32]) {
+        if self.back.is_empty() || rgb.len() < self.w * self.h {
+            return;
+        }
+        for y in 0..self.h {
+            for x in 0..self.w {
+                let v = self.native(rgb[y * self.w + x]);
+                self.back[y * self.stride + x] = v;
+            }
+        }
+    }
+
+    /// Fills the screen with a picture (width and height as 2 bytes each, then RGB), scaled to cover it.
+    pub fn cover(&mut self, raw: &[u8]) {
+        if raw.len() < 4 {
+            return;
+        }
+        let (iw, ih) = (u16::from_le_bytes([raw[0], raw[1]]) as usize, u16::from_le_bytes([raw[2], raw[3]]) as usize);
+        if iw == 0 || ih == 0 || raw.len() < 4 + iw * ih * 3 {
+            return;
+        }
+        let scale = (self.w * 1024 / iw).max(self.h * 1024 / ih).max(1);
+        let (ox, oy) = ((iw * scale / 1024).saturating_sub(self.w) / 2, (ih * scale / 1024).saturating_sub(self.h) / 2);
+        let xs: alloc::vec::Vec<usize> = (0..self.w).map(|x| ((x + ox) * 1024 / scale).min(iw - 1)).collect();
+        for y in 0..self.h {
+            let sy = ((y + oy) * 1024 / scale).min(ih - 1);
+            for x in 0..self.w {
+                let sx = xs[x];
+                let i = 4 + (sy * iw + sx) * 3;
+                self.pixel(x, y, (raw[i] as u32) << 16 | (raw[i + 1] as u32) << 8 | raw[i + 2] as u32);
+            }
+        }
+    }
+
+    /// Sends pending drawing to the screen when the firmware needs that (cheap otherwise).
+    pub fn flush(&mut self) {
+        if self.gop.is_some() && self.dirty {
+            self.present();
+        }
+    }
+
+    pub fn present(&mut self) {
+        if self.back.is_empty() {
+            return;
+        }
+        self.dirty = false;
+        if let Some(gop) = self.gop.as_mut() {
+            // SAFETY: a BltPixel is four bytes (blue, green, red, reserved), the layout of our 0x00RRGGBB values.
+            let px = unsafe { core::slice::from_raw_parts(self.back.as_ptr().cast::<uefi::proto::console::gop::BltPixel>(), self.back.len()) };
+            let _ = gop.blt(uefi::proto::console::gop::BltOp::BufferToVideo { buffer: px, src: uefi::proto::console::gop::BltRegion::Full, dest: (0, 0), dims: (self.w, self.h) });
+            return;
+        }
+        for y in 0..self.h {
+            // SAFETY: rows are inside the framebuffer the mode describes.
+            unsafe {
+                core::ptr::copy_nonoverlapping(self.back.as_ptr().add(y * self.stride), self.fb.add(y * self.stride), self.w);
+            }
+        }
+    }
+
+    /// A pixel drawn straight onto the screen even while a back buffer is in use.
     pub fn pixel(&mut self, x: usize, y: usize, rgb: u32) {
         if x < self.w && y < self.h {
+            let v = self.native(rgb);
+            if !self.back.is_empty() {
+                self.back[y * self.stride + x] = v;
+                self.dirty = true;
+                return;
+            }
             // SAFETY: bounds checked against the mode the framebuffer was opened with.
-            unsafe { self.fb.add(y * self.stride + x).write_volatile(self.native(rgb)) }
+            unsafe { self.fb.add(y * self.stride + x).write_volatile(v) }
         }
     }
 
     pub fn rect(&mut self, x: usize, y: usize, w: usize, h: usize, rgb: u32) {
+        if !self.back.is_empty() {
+            self.dirty = true;
+            let v = self.native(rgb);
+            for yy in y..(y + h).min(self.h) {
+                let row = yy * self.stride;
+                for xx in x..(x + w).min(self.w) {
+                    self.back[row + xx] = v;
+                }
+            }
+            return;
+        }
         for yy in y..(y + h).min(self.h) {
             for xx in x..(x + w).min(self.w) {
                 self.pixel(xx, yy, rgb);

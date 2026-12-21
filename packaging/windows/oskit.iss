@@ -1,5 +1,5 @@
 ; Windows setup program (.exe). Build:
-;   ISCC.exe /DVersion=0.3.0 /DSourceDir=<folder with oskit.exe and base\> /DOutDir=<output folder> /DIconFile=<oskit.ico> oskit.iss
+;   ISCC.exe /DVersion=0.4.0 /DSourceDir=<folder with oskit.exe and base\> /DOutDir=<output folder> /DIconFile=<oskit.ico> oskit.iss
 #ifndef Version
   #define Version "0.0.0"
 #endif
@@ -42,10 +42,27 @@ Name: "{group}\OSKit"; Filename: "{app}\oskit.exe"
 Name: "{autodesktop}\OSKit"; Filename: "{app}\oskit.exe"; Tasks: desktopicon
 
 [Run]
-; Optional and visible: each program is installed with winget; programs that are already installed are skipped.
-Filename: "winget"; Parameters: "install --id SoftwareFreedomConservancy.QEMU -e --accept-package-agreements --accept-source-agreements --silent"; StatusMsg: "Installing QEMU..."; Flags: runhidden waituntilterminated; Tasks: tools
-Filename: "winget"; Parameters: "install --id LLVM.LLVM -e --accept-package-agreements --accept-source-agreements --silent"; StatusMsg: "Installing LLVM (clang, lld)..."; Flags: runhidden waituntilterminated; Tasks: tools
-Filename: "winget"; Parameters: "install --id GoLang.Go -e --accept-package-agreements --accept-source-agreements --silent"; StatusMsg: "Installing Go..."; Flags: runhidden waituntilterminated; Tasks: tools
-Filename: "winget"; Parameters: "install --id zig.zig -e --accept-package-agreements --accept-source-agreements --silent"; StatusMsg: "Installing Zig..."; Flags: runhidden waituntilterminated; Tasks: tools
-Filename: "winget"; Parameters: "install --id Rustlang.Rustup -e --accept-package-agreements --accept-source-agreements --silent"; StatusMsg: "Installing Rust..."; Flags: runhidden waituntilterminated; Tasks: tools
+; Optional and visible. OSKit itself installs the missing programs with winget and remembers which ones,
+; so the uninstaller can remove exactly those again.
+Filename: "{app}\oskit.exe"; Parameters: "install-tools"; StatusMsg: "Installing QEMU, LLVM, Go, Zig and Rust (this can take several minutes)..."; Flags: runhidden waituntilterminated; Tasks: tools
 Filename: "{app}\oskit.exe"; Description: "Start OSKit"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{app}\oskit.exe"; Parameters: "remove-tools"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTools"; Check: RemoveToolsToo
+
+[Code]
+var
+  RemoveTools: Boolean;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := True;
+  RemoveTools := False;
+  if FileExists(ExpandConstant('{userappdata}\OSKit\installed-tools.txt')) then
+    RemoveTools := MsgBox('OSKit installed QEMU and compilers on this computer.' + #13#10 + 'Remove those programs too?', mbConfirmation, MB_YESNO) = IDYES;
+end;
+
+function RemoveToolsToo(): Boolean;
+begin
+  Result := RemoveTools;
+end;

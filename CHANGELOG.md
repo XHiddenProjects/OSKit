@@ -3,6 +3,28 @@
 All notable changes to OSKit are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-21
+
+### Added
+- A full operating system option on the Desktop step. The finished stick installs itself on first start (time zone, computer name, administrator account, network, extra apps), asks for the password at every start, and has Settings (accounts, network, look, date and time), Files, an App Store, Terminal and About. Everything is saved on the stick itself.
+- My OS library: every build is kept; open it to keep editing, make a copy, or delete it.
+- Wallpaper pictures (PNG or JPEG) for the desktop and the full operating system.
+- Easier apps: pick a kind (page of text, runs a command, menu of commands, notepad, calculator, system monitor) and a command from a list, with a one-line description and an option to offer the app in the App Store. Up to 24 apps.
+- Save the system as `.img`, `.iso` (UEFI CD/DVD), `.vhd`, `.vmdk` or `.ffu` (experimental, unsigned).
+- Removing OSKit can remove the tools it installed: the Windows uninstaller asks, macOS has `Remove tools.command`, and `oskit remove-tools` and a button on the Start page work everywhere. Only programs OSKit installed itself are removed.
+- `oskit install-tools`, used by the Windows setup program, which now installs QEMU and the compilers through OSKit.
+
+### Changed
+- Writing to a USB stick asks for permission automatically and shows the real reason when it fails; the drive is freed inside the administrator helper, which only accepts drives OSKit lists.
+- Kernel apps can show pictures as wallpaper, and the desktop can have up to 24 apps.
+
+### Fixed
+- QEMU and compilers that were installed while OSKit was open are found without restarting (the program path is refreshed, and the usual install folders are searched).
+
+### Security
+- Password salts use the operating system's random source.
+- The USB helper refuses drives that are not USB or removable.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

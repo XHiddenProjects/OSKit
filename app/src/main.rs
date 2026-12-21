@@ -12,11 +12,35 @@ fn main() -> eframe::Result<()> {
     // Command-line helpers: used by the app itself (to write USB sticks with administrator
     // rights) and handy for automation.
     match args.first().map(String::as_str) {
-        Some("write-usb") if args.len() == 3 => {
-            let r = usb::write_image(&PathBuf::from(&args[1]), &PathBuf::from(&args[2]), &|_, _| {});
+        Some("write-usb") if args.len() == 3 || args.len() == 4 => {
+            let log = args.get(3).map(PathBuf::from);
+            let r = usb::write_device(&PathBuf::from(&args[1]), &args[2], log.as_deref());
             if let Err(e) = r {
                 eprintln!("{e:#}");
                 std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Some("install-tools") | Some("remove-tools") => {
+            // Used by the Windows setup program and by people who prefer a terminal.
+            let Some(m) = oskit_core::tools::manager() else {
+                eprintln!("No package manager (winget, Homebrew, apt, dnf, pacman or zypper) was found.");
+                std::process::exit(1);
+            };
+            if args.first().map(String::as_str) == Some("install-tools") {
+                let r = oskit_core::tools::install(&oskit_core::tools::Tool::ALL, m, &|s| println!("{s}"));
+                if let Err(e) = r {
+                    eprintln!("{e:#}");
+                    std::process::exit(1);
+                }
+            } else {
+                let failed = oskit_core::tools::remove_recorded(m, &|s| println!("{s}"));
+                for f in &failed {
+                    eprintln!("Could not remove {f}");
+                }
+                if !failed.is_empty() {
+                    std::process::exit(1);
+                }
             }
             return Ok(());
         }

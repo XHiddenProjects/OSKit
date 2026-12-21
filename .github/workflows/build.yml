@@ -101,7 +101,7 @@ jobs:
             <key>CFBundleIconFile</key><string>oskit</string>
             <key>CFBundleIdentifier</key><string>dev.oskit.app</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.3.0</string>
+            <key>CFBundleShortVersionString</key><string>0.4.0</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           PLIST
@@ -140,6 +140,7 @@ jobs:
               mkdir dmg && cp -R "$name/OSKit.app" dmg/ && ln -s /Applications dmg/Applications
               # Helper that installs QEMU and the compilers with Homebrew (it shows the commands and asks first).
               cp ../scripts/install-tools.command "dmg/Install tools.command" && chmod +x "dmg/Install tools.command"
+              cp ../scripts/remove-tools.command "dmg/Remove tools.command" && chmod +x "dmg/Remove tools.command"
               hdiutil create -volname OSKit -srcfolder dmg -ov -format UDZO "OSKit-$VERSION-${{ matrix.name }}.dmg"
               rm -rf dmg
               ;;
@@ -206,7 +207,7 @@ jobs:
         run: |
           ver="$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)"
           # Reuse a release that already exists for this version, whether its tag is
-          # "v0.3.0" or "0.3.0", so a second copy is never created.
+          # "v0.4.0" or "0.4.0", so a second copy is never created.
           tag=""
           for c in "v$ver" "$ver"; do
             if gh release view "$c" >/dev/null 2>&1; then tag="$c"; break; fi
