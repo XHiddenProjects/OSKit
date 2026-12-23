@@ -1,0 +1,138 @@
+name: Build one app
+
+# Used by build.yml. Builds, tests and packages OSKit for one system.
+on:
+  workflow_call:
+    inputs:
+      name:   { type: string, required: true }
+      os:     { type: string, required: true }
+      target: { type: string, required: true }
+      # Backup runs set this: they do nothing when an earlier run already made this file.
+      skip_if_built: { type: boolean, default: false }
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  app:
+    runs-on: ${{ inputs.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # A backup run (another macOS version) skips itself when an earlier run already made this file.
+      - id: have
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          have=false
+          if [ "${{ inputs.skip_if_built }}" = true ]; then
+            if gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --paginate --jq '.artifacts[].name' | grep -qx "OSKit-${{ inputs.name }}"; then have=true; fi
+          fi
+          echo "have=$have" >> "$GITHUB_OUTPUT"
+          echo "already built: $have"
+      - uses: actions/checkout@v7
+        if: steps.have.outputs.have != 'true'
+      - uses: actions/download-artifact@v8
+        if: steps.have.outputs.have != 'true'
+        with:
+          name: payload
+      - name: Rust target
+        if: steps.have.outputs.have != 'true'
+        run: |
+          rustup update stable
+          rustup target add ${{ inputs.target }}
+      - name: Test
+        if: steps.have.outputs.have != 'true' && inputs.name != 'macos-intel'
+        run: cargo test -p oskit-core --target ${{ inputs.target }}
+      - name: Build
+        if: steps.have.outputs.have != 'true'
+        run: cargo build --release -p oskit --target ${{ inputs.target }}
+      - name: Package
+        if: steps.have.outputs.have != 'true'
+        run: |
+          out=dist/OSKit-${{ inputs.name }}
+          mkdir -p "$out" && cd "$out"
+          bin=../../target/${{ inputs.target }}/release
+          case "${{ inputs.name }}" in
+            macos-*)
+              # A double-clickable app: the Linux base files live inside it.
+              app=OSKit.app/Contents; mkdir -p $app/MacOS $app/Resources
+              cp $bin/oskit $app/MacOS/oskit
+              cp -R ../../base $app/Resources/base
+              cp ../../packaging/icons/oskit.icns $app/Resources/oskit.icns
+              cat > $app/Info.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>OSKit</string>
+            <key>CFBundleExecutable</key><string>oskit</string>
+            <key>CFBundleIconFile</key><string>oskit</string>
+            <key>CFBundleIdentifier</key><string>dev.oskit.app</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.5.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+              ;;
+            windows-*) cp $bin/oskit.exe . ; cp ../../LICENSE . ; cp -R ../../base base ;;
+            *)         cp $bin/oskit . ; cp -R ../../base base ;;
+          esac
+          cp ../../README.md .
+          cd ..
+          VERSION=$(grep -m1 '^version' ../app/Cargo.toml | cut -d'"' -f2)
+          name=OSKit-${{ inputs.name }}
+          case "${{ inputs.name }}" in
+            windows-*)
+              # Installer (.msi): installs to Program Files and adds a Start menu entry.
+              dotnet tool install --global wix --version 5.0.2
+              export PATH="$PATH:$HOME/.dotnet/tools"
+              wix build -arch x64 -d Version=$VERSION -d "SourceDir=$(cygpath -w "$PWD/$name")" \
+                -o "OSKit-$VERSION-${{ inputs.name }}.msi" ../packaging/windows/oskit.wxs
+              # Setup program (.exe), built with Inno Setup.
+              # (This shell stops on any failing command, so the search must not "fail" when nothing is found.)
+              find_iscc() {
+                for f in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe"; do
+                  if [ -f "$f" ]; then echo "$f"; return 0; fi
+                done
+                return 0
+              }
+              iscc=$(find_iscc)
+              # The runner may already have it; choco exits with code 2 in that case.
+              if [ -z "$iscc" ]; then choco install innosetup -y --no-progress || true; iscc=$(find_iscc); fi
+              [ -n "$iscc" ] || { echo "Inno Setup (ISCC.exe) was not found"; exit 1; }
+              MSYS_NO_PATHCONV=1 "$iscc" "/DVersion=$VERSION" "/DSourceDir=$(cygpath -w "$PWD/$name")" \
+                "/DOutDir=$(cygpath -w "$PWD")" "/DIconFile=$(cygpath -w "$PWD/../packaging/icons/oskit.ico")" ../packaging/windows/oskit.iss
+              ;;
+            macos-*)
+              # Disk image (.dmg): drag OSKit to Applications.
+              mkdir dmg && cp -R "$name/OSKit.app" dmg/ && ln -s /Applications dmg/Applications
+              # Helper that installs QEMU and the compilers with Homebrew (it shows the commands and asks first).
+              cp ../scripts/install-tools.command "dmg/Install tools.command" && chmod +x "dmg/Install tools.command"
+              cp ../scripts/remove-tools.command "dmg/Remove tools.command" && chmod +x "dmg/Remove tools.command"
+              hdiutil create -volname OSKit -srcfolder dmg -ov -format UDZO "OSKit-$VERSION-${{ inputs.name }}.dmg"
+              rm -rf dmg
+              ;;
+            linux-*)
+              case "${{ inputs.name }}" in
+                linux-x64)   deb=amd64; rpm=x86_64;  ai=x86_64  ;;
+                linux-arm64) deb=arm64; rpm=aarch64; ai=aarch64 ;;
+              esac
+              bin="$PWD/../target/${{ inputs.target }}/release/oskit"
+              sudo apt-get install -y rpm
+              sh ../scripts/package-deb.sh $deb "$bin" $VERSION "$PWD"        # Debian, Ubuntu, Mint
+              sh ../scripts/package-rpm.sh $rpm "$bin" $VERSION "$PWD"        # Fedora, openSUSE, RHEL
+              sh ../scripts/package-appimage.sh $ai "$bin" $VERSION "$PWD"    # runs anywhere, no install
+              ;;
+          esac
+          # Archive (.zip / .tar.gz) of the same files.
+          if [ "${{ runner.os }}" = Windows ]; then 7z a -tzip $name.zip $name >/dev/null
+          else tar czf $name.tar.gz $name; fi
+          rm -rf $name
+          ls -lh .
+      - uses: actions/upload-artifact@v7
+        if: steps.have.outputs.have != 'true'
+        with:
+          name: OSKit-${{ inputs.name }}
+          path: dist/*
+

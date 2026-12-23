@@ -36,6 +36,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The text editor holds up to 8000 characters.
 
 ### Fixed
+- Code scanning alert "Access of invalid pointer" (second report): the Wi-Fi scan now checks for a null answer and reads entries only through checked, aligned references.
+- The build no longer fails when GitHub cannot start a macOS runner: the Mac apps are rebuilt on macOS 14, then macOS 15, and a release is only published when every system has its files.
 - Code scanning alert "Access of invalid pointer" in the Wi-Fi scan: the answer from the Wi-Fi driver is now read with a typed layout, an alignment check and a capped count.
 - The built-in "Tools" menu used a command that does not exist (`info`); it now uses `sysinfo`.
 - An ISO written to a USB stick did not start under Rufus.

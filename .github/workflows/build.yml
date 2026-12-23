@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # A newer run on the same branch replaces an older one that is still running.
 concurrency:
@@ -63,114 +64,54 @@ jobs:
           - { name: windows-x64,  os: windows-latest,   target: x86_64-pc-windows-msvc }
           - { name: macos-arm64,  os: macos-latest,     target: aarch64-apple-darwin }
           - { name: macos-intel,  os: macos-latest,     target: x86_64-apple-darwin }
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: payload
-      - name: Rust target
-        run: |
-          rustup update stable
-          rustup target add ${{ matrix.target }}
-      - name: Test
-        if: matrix.name != 'macos-intel'
-        run: cargo test -p oskit-core --target ${{ matrix.target }}
-      - name: Build
-        run: cargo build --release -p oskit --target ${{ matrix.target }}
-      - name: Package
-        run: |
-          out=dist/OSKit-${{ matrix.name }}
-          mkdir -p "$out" && cd "$out"
-          bin=../../target/${{ matrix.target }}/release
-          case "${{ matrix.name }}" in
-            macos-*)
-              # A double-clickable app: the Linux base files live inside it.
-              app=OSKit.app/Contents; mkdir -p $app/MacOS $app/Resources
-              cp $bin/oskit $app/MacOS/oskit
-              cp -R ../../base $app/Resources/base
-              cp ../../packaging/icons/oskit.icns $app/Resources/oskit.icns
-              cat > $app/Info.plist <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <plist version="1.0"><dict>
-            <key>CFBundleName</key><string>OSKit</string>
-            <key>CFBundleExecutable</key><string>oskit</string>
-            <key>CFBundleIconFile</key><string>oskit</string>
-            <key>CFBundleIdentifier</key><string>dev.oskit.app</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.5.0</string>
-            <key>NSHighResolutionCapable</key><true/>
-          </dict></plist>
-          PLIST
-              ;;
-            windows-*) cp $bin/oskit.exe . ; cp ../../LICENSE . ; cp -R ../../base base ;;
-            *)         cp $bin/oskit . ; cp -R ../../base base ;;
-          esac
-          cp ../../README.md .
-          cd ..
-          VERSION=$(grep -m1 '^version' ../app/Cargo.toml | cut -d'"' -f2)
-          name=OSKit-${{ matrix.name }}
-          case "${{ matrix.name }}" in
-            windows-*)
-              # Installer (.msi): installs to Program Files and adds a Start menu entry.
-              dotnet tool install --global wix --version 5.0.2
-              export PATH="$PATH:$HOME/.dotnet/tools"
-              wix build -arch x64 -d Version=$VERSION -d "SourceDir=$(cygpath -w "$PWD/$name")" \
-                -o "OSKit-$VERSION-${{ matrix.name }}.msi" ../packaging/windows/oskit.wxs
-              # Setup program (.exe), built with Inno Setup.
-              # (This shell stops on any failing command, so the search must not "fail" when nothing is found.)
-              find_iscc() {
-                for f in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe"; do
-                  if [ -f "$f" ]; then echo "$f"; return 0; fi
-                done
-                return 0
-              }
-              iscc=$(find_iscc)
-              # The runner may already have it; choco exits with code 2 in that case.
-              if [ -z "$iscc" ]; then choco install innosetup -y --no-progress || true; iscc=$(find_iscc); fi
-              [ -n "$iscc" ] || { echo "Inno Setup (ISCC.exe) was not found"; exit 1; }
-              MSYS_NO_PATHCONV=1 "$iscc" "/DVersion=$VERSION" "/DSourceDir=$(cygpath -w "$PWD/$name")" \
-                "/DOutDir=$(cygpath -w "$PWD")" "/DIconFile=$(cygpath -w "$PWD/../packaging/icons/oskit.ico")" ../packaging/windows/oskit.iss
-              ;;
-            macos-*)
-              # Disk image (.dmg): drag OSKit to Applications.
-              mkdir dmg && cp -R "$name/OSKit.app" dmg/ && ln -s /Applications dmg/Applications
-              # Helper that installs QEMU and the compilers with Homebrew (it shows the commands and asks first).
-              cp ../scripts/install-tools.command "dmg/Install tools.command" && chmod +x "dmg/Install tools.command"
-              cp ../scripts/remove-tools.command "dmg/Remove tools.command" && chmod +x "dmg/Remove tools.command"
-              hdiutil create -volname OSKit -srcfolder dmg -ov -format UDZO "OSKit-$VERSION-${{ matrix.name }}.dmg"
-              rm -rf dmg
-              ;;
-            linux-*)
-              case "${{ matrix.name }}" in
-                linux-x64)   deb=amd64; rpm=x86_64;  ai=x86_64  ;;
-                linux-arm64) deb=arm64; rpm=aarch64; ai=aarch64 ;;
-              esac
-              bin="$PWD/../target/${{ matrix.target }}/release/oskit"
-              sudo apt-get install -y rpm
-              sh ../scripts/package-deb.sh $deb "$bin" $VERSION "$PWD"        # Debian, Ubuntu, Mint
-              sh ../scripts/package-rpm.sh $rpm "$bin" $VERSION "$PWD"        # Fedora, openSUSE, RHEL
-              sh ../scripts/package-appimage.sh $ai "$bin" $VERSION "$PWD"    # runs anywhere, no install
-              ;;
-          esac
-          # Archive (.zip / .tar.gz) of the same files.
-          if [ "${{ runner.os }}" = Windows ]; then 7z a -tzip $name.zip $name >/dev/null
-          else tar czf $name.tar.gz $name; fi
-          rm -rf $name
-          ls -lh .
-      - uses: actions/upload-artifact@v7
-        with:
-          name: OSKit-${{ matrix.name }}
-          path: dist/*
+    uses: ./.github/workflows/app.yml
+    with:
+      name: ${{ matrix.name }}
+      os: ${{ matrix.os }}
+      target: ${{ matrix.target }}
+
+  # Backup for macOS: GitHub sometimes cannot start a macos-latest runner ("capacity constraints").
+  # If anything above did not finish, the Mac files that are still missing are built on macOS 14,
+  # then (if still missing) on macOS 15. Files that already exist are skipped.
+  app-macos-14:
+    needs: app
+    if: ${{ always() && !cancelled() && needs.app.result != 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, target: aarch64-apple-darwin }
+          - { name: macos-intel, target: x86_64-apple-darwin }
+    uses: ./.github/workflows/app.yml
+    with:
+      name: ${{ matrix.name }}
+      os: macos-14
+      target: ${{ matrix.target }}
+      skip_if_built: true
+
+  app-macos-15:
+    needs: [app, app-macos-14]
+    if: ${{ always() && !cancelled() && needs.app.result != 'success' && needs.app-macos-14.result != 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-arm64, target: aarch64-apple-darwin }
+          - { name: macos-intel, target: x86_64-apple-darwin }
+    uses: ./.github/workflows/app.yml
+    with:
+      name: ${{ matrix.name }}
+      os: macos-15
+      target: ${{ matrix.target }}
+      skip_if_built: true
 
   # Publishes by itself: on a push to the default branch, the version in app/Cargo.toml gets a
   # GitHub release (and its tag) with every installer and archive attached.
   # To release: bump the version, update CHANGELOG.md, push. Nothing is published by hand.
   release:
-    needs: app
+    needs: [app, app-macos-14, app-macos-15]
+    # Runs even when a build was skipped or failed, then checks that every file exists before publishing.
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     # One at a time, so two runs never create the same release together.
     concurrency:
@@ -178,6 +119,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      actions: read
     steps:
       # Always runs, and says in the run summary why it did or did not publish.
       - id: gate
@@ -185,13 +127,20 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           DEFAULT: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           publish=false
+          # Every system must have been built (by its main or backup runner) before anything is published.
+          missing=""
+          have="$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --paginate --jq '.artifacts[].name' || true)"
+          for n in linux-x64 linux-arm64 windows-x64 macos-arm64 macos-intel; do
+            echo "$have" | grep -qx "OSKit-$n" || missing="$missing $n"
+          done
           case "$EVENT" in
             pull_request*) why="this is a pull request run; after it is merged, the push to $DEFAULT publishes" ;;
             schedule)      why="scheduled runs only test the build" ;;
             *) case "$REF" in
-                 "refs/heads/$DEFAULT") publish=true; why="$EVENT on the default branch ($DEFAULT): the release is created automatically" ;;
+                 "refs/heads/$DEFAULT") if [ -n "$missing" ]; then why="not published: no build for$missing"; else publish=true; why="$EVENT on the default branch ($DEFAULT): the release is created automatically"; fi ;;
                  *) why="$REF is not the default branch ($DEFAULT)" ;;
                esac ;;
           esac

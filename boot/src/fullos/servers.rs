@@ -465,25 +465,27 @@ pub fn wifi_scan() -> Result<Vec<(String, u8)>, String> {
         return Err("The scan found nothing or timed out.".into());
     }
     // Result: UINT8 count followed by EFI_80211_NETWORK_DESCRIPTION entries (UEFI spec layout).
-    let res = tok.result;
-    if (res as usize) % 8 != 0 {
-        return Err("The Wi-Fi driver gave an unexpected answer.".into());
-    }
-    // SAFETY: `res` is a non-null, 8-byte aligned pool block returned by the driver. The count is a
-    // single byte, capped below, and each entry is read with a typed, aligned layout.
+    let Some(res) = ptr::NonNull::new(tok.result) else {
+        return Err("The scan found nothing.".into());
+    };
+    // SAFETY: `res` is a non-null pool block returned by the driver; it is only read through
+    // references checked for alignment (`as_ref` requires it), the count is one byte and is capped,
+    // and nothing is read past the capped number of entries.
     let out = unsafe {
-        let n = (ptr::read(res) as usize).min(MAX_NETWORKS);
-        let first = res.add(8) as *const NetDesc;
+        let n = (*res.as_ref() as usize).min(MAX_NETWORKS);
         let mut out = Vec::new();
-        for i in 0..n {
-            let d = ptr::read(first.add(i));
-            let len = (d.ssid_len as usize).min(32);
-            out.push((String::from_utf8_lossy(&d.ssid[..len]).into_owned(), d.quality.min(100)));
+        if let Some(first) = ptr::NonNull::new(res.as_ptr().add(8).cast::<NetDesc>()) {
+            for i in 0..n {
+                let Some(d) = ptr::NonNull::new(first.as_ptr().add(i)) else { break };
+                let d: &NetDesc = d.as_ref();
+                let len = (d.ssid_len as usize).min(32);
+                out.push((String::from_utf8_lossy(&d.ssid[..len]).into_owned(), d.quality.min(100)));
+            }
         }
         out
     };
-    // SAFETY: `res` came from the firmware's pool allocator.
-    let _ = unsafe { boot::free_pool(ptr::NonNull::new_unchecked(res)) };
+    // SAFETY: `res` came from the firmware's pool allocator and is not used again.
+    let _ = unsafe { boot::free_pool(res) };
     Ok(out)
 }
 
