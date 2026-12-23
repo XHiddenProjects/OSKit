@@ -412,6 +412,20 @@ impl core::fmt::Debug for WifiProtocol {
     }
 }
 
+const MAX_NETWORKS: usize = 32;
+
+/// EFI_80211_NETWORK_DESCRIPTION: network (BSS type, SSID, two pointers) and signal quality.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NetDesc {
+    bss_type: u32,
+    ssid_len: u8,
+    ssid: [u8; 32],
+    akm: *const c_void,
+    cipher: *const c_void,
+    quality: u8,
+}
+
 #[repr(C)]
 struct GetNetworksToken {
     event: uefi_raw::Event,
@@ -450,25 +464,27 @@ pub fn wifi_scan() -> Result<Vec<(String, u8)>, String> {
     if tok.status != Status::SUCCESS || tok.result.is_null() {
         return Err("The scan found nothing or timed out.".into());
     }
-    // Result: UINT8 count, then entries of EFI_80211_NETWORK_DESCRIPTION (network, then 1 byte quality).
-    // SAFETY: layout per the UEFI spec (natural alignment, 64-bit pointers). Bounds are checked.
-    unsafe {
-        let n = *tok.result as usize;
-        let base = tok.result.add(8);
-        let net = 4 + 34; // BSS type (4) + SSID (1 + 32) rounded below
-        let _ = net;
-        let stride = 56 + 8; // network (56 bytes: 4 + 33 + pad + 2 pointers) + quality padded to 8
-        let mut out = Vec::new();
-        for i in 0..n.min(32) {
-            let e = base.add(i * stride);
-            let len = (*e.add(4)).min(32) as usize;
-            let name = String::from_utf8_lossy(core::slice::from_raw_parts(e.add(5), len)).into_owned();
-            let q = *e.add(56);
-            out.push((name, q.min(100)));
-        }
-        let _ = boot::free_pool(ptr::NonNull::new(tok.result).unwrap());
-        Ok(out)
+    // Result: UINT8 count followed by EFI_80211_NETWORK_DESCRIPTION entries (UEFI spec layout).
+    let res = tok.result;
+    if (res as usize) % 8 != 0 {
+        return Err("The Wi-Fi driver gave an unexpected answer.".into());
     }
+    // SAFETY: `res` is a non-null, 8-byte aligned pool block returned by the driver. The count is a
+    // single byte, capped below, and each entry is read with a typed, aligned layout.
+    let out = unsafe {
+        let n = (ptr::read(res) as usize).min(MAX_NETWORKS);
+        let first = res.add(8) as *const NetDesc;
+        let mut out = Vec::new();
+        for i in 0..n {
+            let d = ptr::read(first.add(i));
+            let len = (d.ssid_len as usize).min(32);
+            out.push((String::from_utf8_lossy(&d.ssid[..len]).into_owned(), d.quality.min(100)));
+        }
+        out
+    };
+    // SAFETY: `res` came from the firmware's pool allocator.
+    let _ = unsafe { boot::free_pool(ptr::NonNull::new_unchecked(res)) };
+    Ok(out)
 }
 
 pub fn bars(q: u8) -> &'static str {

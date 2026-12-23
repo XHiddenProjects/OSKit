@@ -10,6 +10,7 @@ pub struct Extra {
     country: usize,
     proxies: String,
     hops: String,
+    backups: String,
     msg: Option<(bool, String)>,
     sb_owner: String,
     sb_on: bool,
@@ -22,7 +23,7 @@ impl Default for Extra {
         if sb_on {
             secureboot::set_signing(Some(sb_dir()));
         }
-        Extra { relay: None, port: "8088".into(), token: relay::random_token(), mode: 0, country: 13, proxies: String::new(), hops: String::new(), msg: None, sb_owner: String::new(), sb_on, sb_msg: None }
+        Extra { relay: None, port: "8088".into(), token: relay::random_token(), mode: 0, country: 13, proxies: String::new(), hops: String::new(), backups: String::new(), msg: None, sb_owner: String::new(), sb_on, sb_msg: None }
     }
 }
 
@@ -84,6 +85,9 @@ impl App {
             card(ui, "More hops (optional)", "Pass pages through other OSKit relays first, one per line, as  http://host:port|token. Each one only knows the hop before and after it.", |ui| {
                 ui.add(egui::TextEdit::multiline(&mut x.hops).desired_rows(2).desired_width(f32::INFINITY).code_editor());
             });
+            card(ui, "Backup relays (optional)", "Tried in turn if the first relay above does not answer. Same format. OSKit never falls back to a direct connection, because that would show your real address. For several proxies in one country, add several lines: they back each other up.", |ui| {
+                ui.add(egui::TextEdit::multiline(&mut x.backups).desired_rows(2).desired_width(f32::INFINITY).code_editor());
+            });
             card(ui, "Connection", "", |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Port:");
@@ -108,7 +112,8 @@ impl App {
                 match (mode, port) {
                     (Ok(mode), Ok(port)) => {
                         let hops = x.hops.lines().map(str::trim).filter(|l| l.starts_with("http")).map(str::to_string).collect();
-                        let cfg = relay::Config { port, token: x.token.trim().to_string(), mode, hops, allow_private: false };
+                        let backups = x.backups.lines().map(str::trim).filter(|l| l.starts_with("http")).map(str::to_string).collect();
+                        let cfg = relay::Config { port, token: x.token.trim().to_string(), mode, hops, backups, allow_private: false };
                         match relay::Relay::start(cfg, &data_dir().join("relay")) {
                             Ok(r) => {
                                 x.relay = Some(r);

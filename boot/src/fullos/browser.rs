@@ -33,6 +33,7 @@ struct Opts {
     use_relay: bool,
     token: String,
     country: String,
+    backup: String,
 }
 
 const ENGINES: [(&str, &str); 3] = [("DuckDuckGo", "https://html.duckduckgo.com/html/?q="), ("Startpage", "https://www.startpage.com/do/search?q="), ("Wikipedia", "https://en.wikipedia.org/w/index.php?search=")];
@@ -48,11 +49,11 @@ pub fn set_defaults(block: bool, strip: bool, private: bool) {
 
 fn load_opts() -> Opts {
     let c = Config::parse(read_text(SETTINGS).as_bytes());
-    Opts { home: c.str("home", "https://html.duckduckgo.com/html/").to_string(), search: c.num("search", 0) as usize % ENGINES.len(), block: c.num("block", 1) == 1, strip: c.num("strip", 1) == 1, https_only: c.num("https_only", 0) == 1, private: c.num("private", 0) == 1, relay: c.str("relay", "").to_string(), use_relay: c.num("use_relay", 0) == 1, token: c.str("token", "").to_string(), country: c.str("country", "").to_string() }
+    Opts { home: c.str("home", "https://html.duckduckgo.com/html/").to_string(), search: c.num("search", 0) as usize % ENGINES.len(), block: c.num("block", 1) == 1, strip: c.num("strip", 1) == 1, https_only: c.num("https_only", 0) == 1, private: c.num("private", 0) == 1, relay: c.str("relay", "").to_string(), use_relay: c.num("use_relay", 0) == 1, token: c.str("token", "").to_string(), country: c.str("country", "").to_string(), backup: c.str("backup", "").to_string() }
 }
 
 fn save_opts(o: &Opts) {
-    let t = format!("home={}\nsearch={}\nblock={}\nstrip={}\nhttps_only={}\nprivate={}\nrelay={}\nuse_relay={}\ntoken={}\ncountry={}\n", o.home, o.search, o.block as u8, o.strip as u8, o.https_only as u8, o.private as u8, o.relay, o.use_relay as u8, o.token, o.country);
+    let t = format!("home={}\nsearch={}\nblock={}\nstrip={}\nhttps_only={}\nprivate={}\nrelay={}\nuse_relay={}\ntoken={}\ncountry={}\nbackup={}\n", o.home, o.search, o.block as u8, o.strip as u8, o.https_only as u8, o.private as u8, o.relay, o.use_relay as u8, o.token, o.country, o.backup);
     write(SETTINGS, t.as_bytes());
 }
 
@@ -155,18 +156,38 @@ struct Fetched {
 fn http_get(ui: &mut Ui, url: &str, o: &Opts) -> Result<Fetched, String> {
     let via_relay = o.use_relay && !o.relay.is_empty() && !is_local(host_of(url));
     if via_relay {
-        let base = o.relay.trim_end_matches('/');
-        let q = format!("{base}/fetch?url={}{}", enc(url), if o.token.is_empty() { String::new() } else { format!("&t={}", enc(&o.token)) })
-            + &if o.country.is_empty() { String::new() } else { format!("&cc={}", enc(&o.country)) };
-        ui.out.log("OSKIT_HTTP relay");
-        let r = super::http::get(&q, MAX_BODY)?;
-        let hdr = |n: &str| r.headers.iter().find(|h| h.0 == n).map(|h| h.1.clone());
-        let code = if r.status == HttpStatusCode::STATUS_200_OK { 200 } else { r.status.0 as u16 };
-        if code == 403 || code == 401 {
-            return Err("The privacy relay refused the request (wrong token, or the site is blocked on the relay).".to_string());
+        // The main relay first, then the backup if it does not answer. Never a direct connection:
+        // that would show your real address.
+        let mut servers = vec![o.relay.clone()];
+        if !o.backup.is_empty() {
+            servers.push(o.backup.clone());
         }
-        let final_url = hdr("x-final-url").unwrap_or_else(|| url.to_string());
-        return Ok(Fetched { url: final_url, ctype: hdr("content-type").unwrap_or_default().to_lowercase(), body: r.body, status: code });
+        let mut last = String::new();
+        for (n, srv) in servers.iter().enumerate() {
+            let base = srv.trim_end_matches('/');
+            let q = format!("{base}/fetch?url={}{}", enc(url), if o.token.is_empty() { String::new() } else { format!("&t={}", enc(&o.token)) })
+                + &if o.country.is_empty() { String::new() } else { format!("&cc={}", enc(&o.country)) };
+            ui.out.log(if n == 0 { "OSKIT_HTTP relay" } else { "OSKIT_HTTP backup-relay" });
+            let r = match super::http::get(&q, MAX_BODY) {
+                Ok(r) => r,
+                Err(e) => {
+                    last = e;
+                    continue;
+                }
+            };
+            let hdr = |n: &str| r.headers.iter().find(|h| h.0 == n).map(|h| h.1.clone());
+            let code = if r.status == HttpStatusCode::STATUS_200_OK { 200 } else { r.status.0 as u16 };
+            if code == 403 || code == 401 {
+                return Err("The privacy relay refused the request (wrong token, or the site is blocked on the relay).".to_string());
+            }
+            if code == 502 || code == 503 {
+                last = format!("The relay could not get the page ({}).", String::from_utf8_lossy(&r.body).chars().take(80).collect::<String>());
+                continue;
+            }
+            let final_url = hdr("x-final-url").unwrap_or_else(|| url.to_string());
+            return Ok(Fetched { url: final_url, ctype: hdr("content-type").unwrap_or_default().to_lowercase(), body: r.body, status: code });
+        }
+        return Err(format!("{last}{}", if servers.len() > 1 { " (the backup relay failed too)" } else { "" }));
     }
     let mut url = url.to_string();
     for _ in 0..6 {
@@ -735,12 +756,13 @@ fn settings(ui: &mut Ui, o: &mut Opts, user: &str) {
         pick("Hide my IP (use the relay)", &onoff, if o.use_relay { 0 } else { 1 }),
         text("Relay token (if it needs one)", &o.token),
         text("Exit country code, like de, jp, us (blank = any)", &o.country),
+        text("Backup relay (tried if the first fails; blank = none)", &o.backup),
         btn("Save"),
         btn("Clear history and bookmarks"),
         btn("Cancel"),
     ];
     match form(ui, "Browser settings", &mut it, "Scripts, images, cookies and third-party content are never loaded; that is not a setting.") {
-        Some(10) => {
+        Some(11) => {
             let h = val(&it, 0);
             o.home = if h.starts_with("http") { h } else { o.home.clone() };
             o.search = sel_of(&it, 1);
@@ -752,6 +774,10 @@ fn settings(ui: &mut Ui, o: &mut Opts, user: &str) {
             o.use_relay = sel_of(&it, 7) == 0;
             o.token = val(&it, 8).trim().to_string();
             o.country = val(&it, 9).trim().to_ascii_lowercase().chars().filter(|c| c.is_ascii_lowercase()).take(2).collect();
+            o.backup = val(&it, 10).trim().to_string();
+            if !o.backup.is_empty() && !o.backup.starts_with("http") {
+                o.backup = format!("http://{}", o.backup);
+            }
             if !o.relay.is_empty() && !o.relay.starts_with("http") {
                 o.relay = format!("http://{}", o.relay);
             }
@@ -761,7 +787,7 @@ fn settings(ui: &mut Ui, o: &mut Opts, user: &str) {
             }
             save_opts(o);
         }
-        Some(11) => {
+        Some(12) => {
             for f in [HISTORY, BOOKMARKS] {
                 let keep: String = read_text(f).lines().filter(|l| !l.ends_with(&format!("|{user}"))).map(|l| format!("{l}\n")).collect();
                 write(f, keep.as_bytes());

@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Secure Boot signing (new "Secure Boot" page): makes your own signing key, signs the boot program of every new build (needs `sbsigntool` or `osslsigncode`), and puts the public certificate on the disk to enrol in the computer's firmware.
 - Network and Servers app in the full OS: adapters and addresses, fixed or automatic address, Wi-Fi scan with signal bars (only where the firmware has a Wi-Fi driver), connection test, and a web server that shares the Shared folder (runs in the background, administrators only).
 - Browser extensions (a small store of reviewed packs that only block sites or filter text, plus your own site lists) and an on-device page assistant (summaries and questions, with its name and length settable). Exit country setting for the relay.
+- Backup relays: if the first relay (or a proxy) does not answer, the next one is tried, in the app's Privacy relay page and in the browser's settings. A direct connection is never used as a backup, because it would show your real address.
 - VPN badge in the top bar while the browser's privacy tunnel is on.
 - A longer first-start setup: how the computer will be used, privacy choices for the browser, and a review of your name, account and choices before anything is written.
 - OSL: `loop`, `until`, `unless` and `repeat` statements, available in every target language.
@@ -35,6 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The text editor holds up to 8000 characters.
 
 ### Fixed
+- Code scanning alert "Access of invalid pointer" in the Wi-Fi scan: the answer from the Wi-Fi driver is now read with a typed layout, an alignment check and a capped count.
 - The built-in "Tools" menu used a command that does not exist (`info`); it now uses `sysinfo`.
 - An ISO written to a USB stick did not start under Rufus.
 

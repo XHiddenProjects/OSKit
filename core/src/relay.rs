@@ -55,13 +55,15 @@ pub struct Config {
     pub mode: Mode,
     /// Other OSKit relays to pass requests through first, as `http://host:port|token`.
     pub hops: Vec<String>,
+    /// Other relays to try in place of the first hop if it does not answer. Never this computer's own address.
+    pub backups: Vec<String>,
     /// Allow fetching private-network addresses (off unless you are testing).
     pub allow_private: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { port: 8088, token: random_token(), mode: Mode::Direct, hops: Vec::new(), allow_private: false }
+        Config { port: 8088, token: random_token(), mode: Mode::Direct, hops: Vec::new(), backups: Vec::new(), allow_private: false }
     }
 }
 
@@ -305,7 +307,16 @@ fn handle(mut c: TcpStream, cfg: &Config, st: &Arc<Mutex<Status>>, socks: &Arc<M
     let mut next: Vec<String> = cfg.hops.clone();
     next.append(&mut via);
     let result = if let Some(first) = next.first().cloned() {
-        via_hop(&first, &next[1..], &url, &cc)
+        // If the first relay does not answer, try the backups in turn. Never fall back to a direct
+        // connection: that would show your real address.
+        let mut r = via_hop(&first, &next[1..], &url, &cc);
+        for b in &cfg.backups {
+            if r.is_ok() {
+                break;
+            }
+            r = via_hop(b, &next[1..], &url, &cc);
+        }
+        r
     } else {
         exit_fetch(cfg, socks, &url, &cc)
     };
@@ -370,13 +381,25 @@ fn exit_fetch(cfg: &Config, socks: &Arc<Mutex<Option<String>>>, url: &str, cc: &
         Mode::Direct => None,
         Mode::Tor(_) => Some(socks.lock().unwrap().clone().ok_or_else(|| anyhow!("Tor is not connected"))?),
         Mode::Proxies(list) => {
-            let pick = list.iter().find(|(c, _)| !cc.is_empty() && c.eq_ignore_ascii_case(cc)).or_else(|| if cc.is_empty() { list.first() } else { None });
-            match pick {
-                Some((_, u)) => Some(u.clone()),
-                None => bail!("No proxy is set for that country."),
+            // Every proxy for the country is a backup for the others.
+            let picks: Vec<String> = list.iter().filter(|(c, _)| cc.is_empty() || c.eq_ignore_ascii_case(cc)).map(|(_, u)| u.clone()).collect();
+            if picks.is_empty() {
+                bail!("No proxy is set for that country.");
             }
+            let mut last = anyhow!("no proxy answered");
+            for p in picks {
+                match fetch_via(cfg, Some(p), url) {
+                    Ok(r) => return Ok(r),
+                    Err(e) => last = e,
+                }
+            }
+            return Err(anyhow!("Every proxy for that country failed: {last}"));
         }
     };
+    fetch_via(cfg, proxy_url, url)
+}
+
+fn fetch_via(cfg: &Config, proxy_url: Option<String>, url: &str) -> Result<(u16, String, String, Vec<u8>)> {
     let mut cur = url.to_string();
     for _ in 0..6 {
         if !(cur.starts_with("http://") || cur.starts_with("https://")) {
@@ -448,7 +471,7 @@ mod tests {
         });
         let dir = std::env::temp_dir().join("oskit-relay-test");
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let cfg = Config { port, token: "secret-token".into(), mode: Mode::Direct, hops: vec![], allow_private: true };
+        let cfg = Config { port, token: "secret-token".into(), mode: Mode::Direct, hops: vec![], backups: vec![], allow_private: true };
         let r = Relay::start(cfg, &dir).unwrap();
         let get = |path: String| {
             let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -463,13 +486,24 @@ mod tests {
         assert!(get(format!("/fetch?url={}&t=nope", pct_encode("http://127.0.0.1/"))).starts_with("HTTP/1.1 403"));
         // A second relay in front of the first: two hops.
         let port2 = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let cfg2 = Config { port: port2, token: "other-token".into(), mode: Mode::Direct, hops: vec![format!("http://127.0.0.1:{port}|secret-token")], allow_private: true };
+        let cfg2 = Config { port: port2, token: "other-token".into(), mode: Mode::Direct, hops: vec![format!("http://127.0.0.1:{port}|secret-token")], backups: vec![], allow_private: true };
         let r2 = Relay::start(cfg2, &dir).unwrap();
         let mut s = TcpStream::connect(("127.0.0.1", port2)).unwrap();
         s.write_all(format!("GET /fetch?url={}&t=other-token HTTP/1.1\r\n\r\n", pct_encode(&format!("http://127.0.0.1:{wp}/"))).as_bytes()).unwrap();
         let mut o = String::new();
         s.read_to_string(&mut o).unwrap();
         assert!(o.starts_with("HTTP/1.1 200") && o.contains("hello"), "{o}");
+        // A dead first hop: the backup relay answers instead.
+        let dead = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port3 = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let cfg3 = Config { port: port3, token: "third-token".into(), mode: Mode::Direct, hops: vec![format!("http://127.0.0.1:{dead}|x")], backups: vec![format!("http://127.0.0.1:{port}|secret-token")], allow_private: true };
+        let r3 = Relay::start(cfg3, &dir).unwrap();
+        let mut s = TcpStream::connect(("127.0.0.1", port3)).unwrap();
+        s.write_all(format!("GET /fetch?url={}&t=third-token HTTP/1.1\r\n\r\n", pct_encode(&format!("http://127.0.0.1:{wp}/"))).as_bytes()).unwrap();
+        let mut o = String::new();
+        s.read_to_string(&mut o).unwrap();
+        assert!(o.starts_with("HTTP/1.1 200") && o.contains("hello"), "{o}");
+        r3.stop();
         assert!(r.status.lock().unwrap().requests >= 2);
         r.stop();
         r2.stop();
