@@ -24,7 +24,7 @@ pub fn apply(ctx: &egui::Context) {
     v.hyperlink_color = ACCENT;
     v.selection.bg_fill = ACCENT_DARK;
     v.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-    let r = CornerRadius::same(9);
+    let r = CornerRadius::same(8);
     for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
         w.corner_radius = r;
     }
@@ -37,7 +37,17 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
     v.widgets.active.bg_fill = ACCENT_DARK;
     v.widgets.active.weak_bg_fill = ACCENT_DARK;
+    v.window_stroke = Stroke::new(1.0, BORDER);
+    v.window_corner_radius = CornerRadius::same(12);
+    v.menu_corner_radius = CornerRadius::same(10);
+    v.popup_shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(110) };
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    v.widgets.hovered.expansion = 0.0;
+    v.widgets.active.expansion = 0.0;
     style.visuals = v;
+    style.spacing.scroll.bar_width = 8.0;
+    style.spacing.scroll.floating = true;
+    style.interaction.tooltip_delay = 0.4;
     style.spacing.item_spacing = egui::vec2(10.0, 9.0);
     style.spacing.button_padding = egui::vec2(14.0, 7.0);
     style.spacing.interact_size.y = 30.0;

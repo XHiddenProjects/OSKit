@@ -1,6 +1,6 @@
 use crate::theme::{self, card, muted, notice, ACCENT, BORDER, DANGER, MUTED, OK, WARNING};
 use egui::{Color32, RichText};
-use oskit_core::recipe::{AppKind, MenuItem, Lang, Program, BootMenu, CustomCommand, DesktopApp, DesktopLayout, KernelFile, DesktopTheme, ExtraFile, MenuEntry, OsFamily, KERNEL_COMMANDS, MEMORY_STEPS};
+use oskit_core::recipe::{ALWAYS_COMMANDS, AppKind, MenuItem, Lang, Program, BootMenu, CustomCommand, DesktopApp, DesktopLayout, KernelFile, DesktopTheme, ExtraFile, MenuEntry, OsFamily, KERNEL_COMMANDS, MEMORY_STEPS};
 use oskit_core::security::{self, Level};
 use oskit_core::toolchain::{self, Target};
 use oskit_core::script;
@@ -10,6 +10,7 @@ use oskit_core::{image_builder, Arch, Kind, Recipe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
+mod extra;
 
 #[derive(PartialEq, Clone, Copy)]
 enum Step {
@@ -23,6 +24,8 @@ enum Step {
     Code,
     Security,
     Advanced,
+    Privacy,
+    SecureBoot,
     Test,
     Usb,
     Share,
@@ -39,6 +42,8 @@ const STEPS: &[(Step, &str, &str)] = &[
     (Step::Code, "Code", "Your own programs, any language"),
     (Step::Security, "Security", "Passwords and hardening"),
     (Step::Advanced, "Advanced", "Build options and the recipe text"),
+    (Step::Privacy, "Privacy relay", "Hide your IP, pick a country"),
+    (Step::SecureBoot, "Secure Boot", "Sign your OS"),
     (Step::Test, "Test", "Try it in a virtual machine"),
     (Step::Usb, "USB stick", "Make it bootable"),
     (Step::Share, "Share", "Save or share your recipe"),
@@ -89,6 +94,7 @@ pub struct App {
     pw_msg: Option<(bool, String)>,
     code_trusted: bool,
     compile_out: Option<(bool, String)>,
+    x: extra::Extra,
 }
 
 fn data_dir() -> PathBuf {
@@ -104,7 +110,7 @@ impl App {
         oskit_core::toolchain::refresh_path();
         let (tx, rx) = channel();
         let work = data_dir();
-        let step = match std::env::var("OSKIT_STEP").as_deref() { Ok("library") => Step::Library, Ok("basics") => Step::Basics, Ok("boot") => Step::Boot, Ok("menu") => Step::Menu, Ok("desktop") => Step::Desktop, Ok("advanced") => Step::Advanced, Ok("security") => Step::Security, Ok("code") => Step::Code, Ok("system") => Step::System, Ok("test") => Step::Test, Ok("usb") => Step::Usb, Ok("share") => Step::Share, _ => Step::Start };
+        let step = match std::env::var("OSKIT_STEP").as_deref() { Ok("library") => Step::Library, Ok("basics") => Step::Basics, Ok("boot") => Step::Boot, Ok("menu") => Step::Menu, Ok("desktop") => Step::Desktop, Ok("advanced") => Step::Advanced, Ok("security") => Step::Security, Ok("code") => Step::Code, Ok("system") => Step::System, Ok("test") => Step::Test, Ok("usb") => Step::Usb, Ok("share") => Step::Share, Ok("privacy") => Step::Privacy, Ok("secureboot") => Step::SecureBoot, _ => Step::Start };
         let mut recipe = Recipe::default();
         if let Ok(k) = std::env::var("OSKIT_DEMO") {
             // For screenshots and documentation: start with an own-kernel recipe.
@@ -117,7 +123,7 @@ impl App {
             tool_status: oskit_core::tools::Tool::ALL.iter().map(|t| (*t, t.installed())).collect(), tool_plan: None, tool_busy: false, lib_delete: None, wallpaper_tex: None, export_format: oskit_core::export::Format::Img,
             status: String::new(), error: None, busy: None, image: None, image_recipe: None, vm: None, session: None,
             vm_started: None, log_text: String::new(), snapshot_name: "Snapshot 1".into(), drives: vec![], selected_drive: None,
-            usb_confirm: String::new(), usb_progress: None, logo_texture: None, raw_text: String::new(), raw_error: None, pw1: String::new(), pw2: String::new(), pw_msg: None, code_trusted: true, compile_out: None,
+            usb_confirm: String::new(), usb_progress: None, logo_texture: None, raw_text: String::new(), raw_error: None, pw1: String::new(), pw2: String::new(), pw_msg: None, code_trusted: true, compile_out: None, x: Default::default(),
         }
     }
 
@@ -555,7 +561,7 @@ impl eframe::App for App {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 for (n, (s, name, hint)) in STEPS.iter().enumerate() {
-                    match n { 0 => theme::section_label(ui, "START"), 3 => theme::section_label(ui, "DESIGN"), 6 => theme::section_label(ui, "SYSTEM"), 10 => theme::section_label(ui, "TEST AND SHIP"), _ => {} }
+                    match n { 0 => theme::section_label(ui, "START"), 3 => theme::section_label(ui, "DESIGN"), 6 => theme::section_label(ui, "SYSTEM"), 12 => theme::section_label(ui, "TEST AND SHIP"), _ => {} }
                     let sel = self.step == *s;
                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
                     let p = ui.painter();
@@ -605,6 +611,8 @@ impl eframe::App for App {
                     Step::Code => self.page_code(ui),
                     Step::Security => self.page_security(ui),
                     Step::Advanced => self.page_advanced(ui),
+                    Step::Privacy => self.page_privacy(ui),
+                    Step::SecureBoot => self.page_secureboot(ui),
                     Step::Test => self.page_test(ui),
                     Step::Usb => self.page_usb(ui),
                     Step::Share => self.page_share(ui),
@@ -1596,7 +1604,7 @@ fn command_picker(ui: &mut egui::Ui, id: (&str, usize), value: &mut String) {
     ui.add(egui::TextEdit::singleline(value).desired_width(150.0).hint_text("command"));
     *value = value.chars().filter(|c| !c.is_control() && *c != ';').take(100).collect();
     egui::ComboBox::from_id_salt(id).selected_text("pick").width(90.0).show_ui(ui, |ui| {
-        for c in KERNEL_COMMANDS.iter().copied().chain(["help"]) {
+        for c in KERNEL_COMMANDS.iter().copied().chain(ALWAYS_COMMANDS.iter().copied()) {
             if ui.selectable_label(false, c).clicked() { *value = c.to_string(); }
         }
     });

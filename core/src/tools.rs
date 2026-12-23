@@ -4,7 +4,7 @@
 use crate::recipe::{Arch, Lang};
 use crate::toolchain::{self, Target};
 use anyhow::{bail, Context, Result};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
@@ -178,7 +178,7 @@ pub fn run(cmds: &[Vec<String>], m: Manager, say: &dyn Fn(&str)) -> Result<()> {
             let helper = if toolchain::on_path("pkexec").is_some() { "pkexec" } else { "sudo" };
             args.insert(0, helper.into());
         }
-        let out = Command::new(&args[0]).args(&args[1..]).stdin(Stdio::null()).output().with_context(|| format!("Could not start {}", args[0]))?;
+        let out = crate::quiet::command(&args[0]).args(&args[1..]).stdin(Stdio::null()).output().with_context(|| format!("Could not start {}", args[0]))?;
         if !out.status.success() {
             // winget returns an error when the program is already installed and current.
             let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));

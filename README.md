@@ -70,7 +70,7 @@ cargo run --release -p oskit-core --example boottest x86_64 linux   # automatic 
 * Standalone kernel mode: PS/2 keyboard only (USB keyboards work only if the firmware emulates PS/2). Intel/AMD only.
 * Secure Boot must be off on the target computer. Apple Silicon Macs cannot boot custom USB systems.
 * Windows and macOS USB listing/writing is written but untested; Linux is tested.
-* Linux systems built here are BusyBox-based (text shell, networking, editor) and have no graphical desktop. For a Linux desktop use "Existing OS" with a desktop installer (Ubuntu, Mint, Fedora...). The graphical desktop in OSKit is for your own kernel (keyboard controlled, no mouse yet).
+* Linux systems built here are BusyBox-based (text shell, networking, editor) and have no graphical desktop. For a Linux desktop use "Existing OS" with a desktop installer (Ubuntu, Mint, Fedora...). The graphical desktop in OSKit is for your own kernel (keyboard, mouse and touch).
 * Windows, macOS and Android cannot be built from scratch (their makers do not allow it). OSKit runs their installers in the test machine and copies them to USB if you provide the file. macOS only works on Apple hardware, and phones need their maker's tools.
 * The password for systems you build is not disk encryption.
 

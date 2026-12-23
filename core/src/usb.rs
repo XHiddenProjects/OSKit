@@ -6,7 +6,6 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::process::Command;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drive {
@@ -62,18 +61,18 @@ fn parse_lsblk(json: &str) -> Result<Vec<Drive>> {
 }
 
 fn linux_drives() -> Result<Vec<Drive>> {
-    let out = Command::new("lsblk").args(["-b", "-J", "-d", "-o", "NAME,SIZE,RM,TRAN,TYPE,MODEL,VENDOR,RO"]).output()
+    let out = crate::quiet::command("lsblk").args(["-b", "-J", "-d", "-o", "NAME,SIZE,RM,TRAN,TYPE,MODEL,VENDOR,RO"]).output()
         .context("Could not list drives (is 'lsblk' installed?)")?;
     parse_lsblk(&String::from_utf8_lossy(&out.stdout))
 }
 
 fn mac_drives() -> Result<Vec<Drive>> {
-    let out = Command::new("diskutil").args(["list", "external", "physical"]).output().context("Could not run diskutil")?;
+    let out = crate::quiet::command("diskutil").args(["list", "external", "physical"]).output().context("Could not run diskutil")?;
     let text = String::from_utf8_lossy(&out.stdout);
     let mut drives = Vec::new();
     for line in text.lines().filter(|l| l.starts_with("/dev/disk")) {
         let id = line.split_whitespace().next().unwrap_or("").trim_start_matches("/dev/");
-        let info = Command::new("diskutil").args(["info", id]).output()?;
+        let info = crate::quiet::command("diskutil").args(["info", id]).output()?;
         let info = String::from_utf8_lossy(&info.stdout);
         let field = |k: &str| info.lines().find(|l| l.trim_start().starts_with(k)).and_then(|l| l.split_once(':')).map(|x| x.1.trim().to_string());
         let size = field("Disk Size").and_then(|s| s.split('(').nth(1)?.split_whitespace().next()?.parse().ok()).unwrap_or(0);
@@ -86,7 +85,7 @@ fn mac_drives() -> Result<Vec<Drive>> {
 
 fn windows_drives() -> Result<Vec<Drive>> {
     let script = "Get-Disk | Where-Object { $_.BusType -eq 'USB' } | Select-Object Number,FriendlyName,Size | ConvertTo-Json -Compress";
-    let out = Command::new("powershell").args(["-NoProfile", "-Command", script]).output().context("Could not run PowerShell")?;
+    let out = crate::quiet::command("powershell").args(["-NoProfile", "-Command", script]).output().context("Could not run PowerShell")?;
     let text = String::from_utf8_lossy(&out.stdout);
     if text.trim().is_empty() {
         return Ok(vec![]);
@@ -195,15 +194,15 @@ fn elevated_inner(image: &Path, drive: &Drive, log: &Path) -> Result<()> {
     };
     let (image, exe_s, log_s) = (image.to_string_lossy().into_owned(), exe.to_string_lossy().into_owned(), log.to_string_lossy().into_owned());
     let ok = if cfg!(target_os = "linux") {
-        Command::new("pkexec").arg(&exe).args(["write-usb", &image, &drive.device, &log_s]).status()?.success()
+        crate::quiet::command("pkexec").arg(&exe).args(["write-usb", &image, &drive.device, &log_s]).status()?.success()
     } else if cfg!(target_os = "macos") {
         let sh = format!("{} write-usb {} {} {}", sh_quote(&exe_s), sh_quote(&image), sh_quote(&drive.device), sh_quote(&log_s));
         let script = format!("do shell script \"{}\" with administrator privileges", sh.replace('\\', "\\\\").replace('"', "\\\""));
-        Command::new("osascript").args(["-e", &script]).status()?.success()
+        crate::quiet::command("osascript").args(["-e", &script]).status()?.success()
     } else {
         let args = ["write-usb", &image, &drive.device, &log_s].map(ps_quote).join(",");
         let cmd = format!("$p = Start-Process -FilePath {} -ArgumentList {args} -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode", ps_quote(&exe_s));
-        Command::new("powershell").args(["-NoProfile", "-Command", &cmd]).status()?.success()
+        crate::quiet::command("powershell").args(["-NoProfile", "-Command", &cmd]).status()?.success()
     };
     ensure!(ok, "The USB stick was not written (administrator permission was not given, or writing failed).");
     Ok(())
@@ -217,11 +216,11 @@ pub fn prepare_drive(drive: &Drive) -> Result<()> {
 pub fn prepare_device(device: &str) -> Result<()> {
     if cfg!(target_os = "macos") {
         let id = device.trim_start_matches("/dev/r");
-        Command::new("diskutil").args(["unmountDisk", id]).status()?;
+        crate::quiet::command("diskutil").args(["unmountDisk", id]).status()?;
     } else if cfg!(windows) {
         let n = device.trim_start_matches("\\\\.\\PhysicalDrive");
         ensure!(!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()), "Unexpected drive name.");
-        Command::new("powershell").args(["-NoProfile", "-Command",
+        crate::quiet::command("powershell").args(["-NoProfile", "-Command",
             &format!("Clear-Disk -Number {n} -RemoveData -RemoveOEM -Confirm:$false")]).status()?;
     }
     Ok(())

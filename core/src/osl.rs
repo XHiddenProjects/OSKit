@@ -266,6 +266,7 @@ fn lex(src: &str) -> Result<Vec<(Tok, usize)>, String> {
 struct Parser {
     t: Vec<(Tok, usize)>,
     p: usize,
+    counter: usize,
 }
 
 fn describe(t: &Tok) -> String {
@@ -278,7 +279,7 @@ fn describe(t: &Tok) -> String {
     }
 }
 
-const KEYWORDS: [&str; 17] = ["fn", "let", "const", "if", "else", "while", "for", "in", "break", "continue", "return", "true", "false", "int", "bool", "text", "main_"];
+const KEYWORDS: [&str; 21] = ["loop", "repeat", "unless", "until", "fn", "let", "const", "if", "else", "while", "for", "in", "break", "continue", "return", "true", "false", "int", "bool", "text", "main_"];
 
 impl Parser {
     fn peek(&self) -> &Tok {
@@ -403,6 +404,27 @@ impl Parser {
         if self.eat("while") {
             return Ok(Stmt::While(self.expr()?, self.block()?));
         }
+        // Friendly forms that become the basic statements, so every target language gets them.
+        let truth = |b: bool| Expr { kind: Kind::Bool(b), ty: Ty::Bool, line };
+        let not = |e: Expr| Expr { kind: Kind::Not(Box::new(e)), ty: Ty::Void, line };
+        if self.eat("loop") {
+            return Ok(Stmt::While(truth(true), self.block()?));
+        }
+        if self.eat("until") {
+            let c = self.expr()?;
+            return Ok(Stmt::While(not(c), self.block()?));
+        }
+        if self.eat("unless") {
+            let c = self.expr()?;
+            return Ok(Stmt::If(vec![(not(c), self.block()?)], None));
+        }
+        if self.eat("repeat") {
+            self.counter += 1;
+            let v = format!("repeat_{}", self.counter);
+            let n = self.expr()?;
+            let zero = Expr { kind: Kind::Int(0), ty: Ty::Int, line };
+            return Ok(Stmt::For(v, zero, n, self.block()?));
+        }
         if self.eat("for") {
             let v = self.ident("a loop variable name")?;
             self.expect("in")?;
@@ -424,7 +446,7 @@ impl Parser {
             }
             return Ok(Stmt::Return(Some(self.expr()?)));
         }
-        let name = self.ident("a statement (let, if, while, for, return or a function call)")?;
+        let name = self.ident("a statement (let, if, unless, while, until, loop, repeat, for, return or a function call)")?;
         if self.is("(") {
             self.p -= 1;
             let e = self.expr()?;
@@ -751,7 +773,7 @@ pub fn parse(src: &str) -> Result<Program, String> {
         return Err("The program is too long.".into());
     }
     let tokens = lex(src)?;
-    let (mut funcs, consts) = Parser { t: tokens, p: 0 }.program()?;
+    let (mut funcs, consts) = Parser { t: tokens, p: 0, counter: 0 }.program()?;
     let mut ck = Checker { sigs: HashMap::new(), consts: HashMap::new(), scopes: vec![HashMap::new()], loops: 0, ret: Ty::Void };
     for f in &funcs {
         if ck.sigs.insert(f.name.clone(), (f.params.iter().map(|p| p.1).collect(), f.ret)).is_some() {
@@ -1584,6 +1606,24 @@ mod tests {
     fn the_sample_programs_are_valid() {
         parse(SAMPLE).unwrap();
         parse(SAMPLE_BOOT).unwrap();
+    }
+
+    #[test]
+    fn friendly_loops_work_in_every_language() {
+        let src = "fn main() {\n let n = 0\n repeat 3 { n += 1 }\n until n >= 6 { n += 1 }\n unless n == 0 { print(n) }\n loop { break }\n}";
+        let p = parse(src).unwrap();
+        for l in BACKENDS {
+            generate(&p, l, Flavor::Hosted).unwrap();
+        }
+        if let Ok(code) = transpile(src, Lang::Rust, Flavor::Hosted) {
+            let d = std::env::temp_dir().join("osl-friendly");
+            let _ = std::fs::create_dir_all(&d);
+            std::fs::write(d.join("a.rs"), code).unwrap();
+            if std::process::Command::new("rustc").arg(d.join("a.rs")).arg("-o").arg(d.join("a")).status().map_or(false, |s| s.success()) {
+                let o = std::process::Command::new(d.join("a")).output().unwrap();
+                assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "6");
+            }
+        }
     }
 
     #[test]

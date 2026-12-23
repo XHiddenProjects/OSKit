@@ -9,7 +9,7 @@
 use crate::recipe::{Arch, Lang};
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 pub const MAX_SOURCE: usize = 200_000;
@@ -86,7 +86,7 @@ pub fn refresh_path() {
     }
     if cfg!(windows) {
         for hive in ["HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "HKCU\\Environment"] {
-            if let Ok(o) = Command::new("reg").args(["query", hive, "/v", "Path"]).stdin(Stdio::null()).output() {
+            if let Ok(o) = crate::quiet::command("reg").args(["query", hive, "/v", "Path"]).stdin(Stdio::null()).output() {
                 for line in String::from_utf8_lossy(&o.stdout).lines() {
                     if let Some(v) = line.trim().strip_prefix("Path").and_then(|r| r.split_once("REG_")).map(|(_, r)| r) {
                         let v = v.split_once(char::is_whitespace).map(|(_, x)| x.trim()).unwrap_or("");
@@ -237,7 +237,7 @@ pub fn available(lang: Lang, target: Target, arch: Arch) -> bool {
 
 /// True when a Rust compile target (like `x86_64-unknown-uefi`) is installed for this `rustc`.
 pub fn rust_target_installed(rustc: &Path, target: &str) -> bool {
-    let Ok(out) = Command::new(rustc).args(["--print", "target-libdir", "--target", target]).stdin(Stdio::null()).output() else { return false };
+    let Ok(out) = crate::quiet::command(rustc).args(["--print", "target-libdir", "--target", target]).stdin(Stdio::null()).output() else { return false };
     if !out.status.success() {
         return false;
     }
@@ -267,7 +267,7 @@ fn limited(mut t: String) -> String {
 }
 
 fn run(tool: &Path, plan: &Plan, dir: &Path) -> Result<String> {
-    let mut cmd = Command::new(tool);
+    let mut cmd = crate::quiet::command(tool);
     cmd.args(&plan.args).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     for (k, v) in &plan.env {
         cmd.env(k, v);

@@ -434,11 +434,18 @@ fn collect_files(r: &Recipe, base: Option<&BasePack>, code: &Compiled) -> Result
         Arch::X86_64 => ("BOOTX64.EFI", BOOT_X64),
         Arch::Aarch64 => ("BOOTAA64.EFI", BOOT_AA64),
     };
+    let mut efi = efi.to_vec();
+    let mut key_files: Vec<(String, Vec<u8>)> = Vec::new();
+    if let Some(dir) = crate::secureboot::signing_dir() {
+        efi = crate::secureboot::sign(&dir, &efi)?;
+        key_files.push(("oskit/keys/oskit-secure-boot.cer".into(), crate::secureboot::certificate(&dir)?));
+    }
     let mut files = vec![
-        (format!("EFI/BOOT/{efi_name}"), efi.to_vec()),
+        (format!("EFI/BOOT/{efi_name}"), efi),
         ("oskit/config.txt".to_string(), boot_config(r).into_bytes()),
         ("oskit/recipe.oskit".to_string(), toml::to_string_pretty(r)?.into_bytes()),
     ];
+    files.extend(key_files);
     if let Some((w, h, rgba)) = r.logo_rgba()? {
         let mut raw = [w.to_le_bytes(), h.to_le_bytes()].concat();
         raw.extend(rgba);

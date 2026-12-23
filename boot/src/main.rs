@@ -6,11 +6,13 @@ extern crate alloc;
 
 mod config;
 mod desktop;
+mod devices;
 mod fullos;
 mod console;
 mod hw;
 mod linux;
 mod menu;
+mod pointer;
 mod screen;
 mod script;
 mod security;

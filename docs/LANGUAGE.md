@@ -76,6 +76,15 @@ if a < b {
 }
 
 while x < 100 { x *= 2 }
+```
+
+Friendlier loops and conditions (they become plain loops and ifs in every target language):
+
+```
+loop { if done() { break } }     // forever, until break
+until x > 100 { x *= 2 }         // while NOT
+repeat 3 { print("hi") }        // exactly 3 times
+unless x == 0 { print(x) }       // if NOT
 
 for i in 0..5 {          // 0, 1, 2, 3, 4  (the end is not included)
     if i == 2 { continue }

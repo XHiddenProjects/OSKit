@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 fn exe_name(base: &str) -> String {
@@ -123,11 +123,13 @@ pub struct Options {
     pub compat: bool,
     /// Add a mouse/touch pointer (needed by graphical systems).
     pub pointer: bool,
+    /// Forward a port of this computer to a port in the virtual machine (host, guest).
+    pub forward: Option<(u16, u16)>,
 }
 
 impl Options {
     pub fn new(arch: Arch, memory_mb: u32, cpus: u8, log: PathBuf) -> Options {
-        Options { arch, memory_mb, cpus, headless: false, log, qmp_port: None, cdrom: None, network: true, acceleration: true, extra_disk: None, compat: false, pointer: false }
+        Options { arch, memory_mb, cpus, headless: false, log, qmp_port: None, cdrom: None, network: true, acceleration: true, extra_disk: None, compat: false, pointer: false, forward: None }
     }
 }
 
@@ -180,7 +182,7 @@ impl Vm {
             if o.arch == Arch::X86_64 {
                 a.extend(["-device", "qemu-xhci"].map(String::from));
             }
-            a.extend(["-device", "usb-tablet"].map(String::from));
+            a.extend(["-device", "usb-tablet,id=tablet0"].map(String::from));
         }
         // On Intel/AMD the virtual keyboard is a classic PS/2 one, like most real PCs
         // offer, so the standalone kernel (which has no USB driver) can read it too.
@@ -211,7 +213,7 @@ impl Vm {
         }
         if o.network {
             let nic = if o.compat { "e1000e" } else { "virtio-net-pci" };
-            a.extend(["-netdev".to_string(), "user,id=n0".to_string(), "-device".to_string(), format!("{nic},netdev=n0")]);
+            a.extend(["-netdev".to_string(), match o.forward { Some((h, g)) => format!("user,id=n0,hostfwd=tcp:127.0.0.1:{h}-:{g}"), None => "user,id=n0".to_string() }, "-device".to_string(), format!("{nic},netdev=n0")]);
         }
         if let Some(extra) = &o.extra_disk {
             if o.compat {
@@ -222,12 +224,12 @@ impl Vm {
             }
         }
         a.extend(["-serial".into(), format!("file:{}", q(&o.log))]);
-        a.extend(["-display".into(), if o.headless { "none".into() } else { default_display().into() }]);
+        a.extend(["-display".into(), if o.headless && o.pointer { format!("vnc=127.0.0.1:{}", 100 + std::process::id() % 100) } else if o.headless { "none".into() } else { default_display().into() }]);
         if let Some(p) = o.qmp_port {
             a.extend(["-qmp".into(), format!("tcp:127.0.0.1:{p},server=on,wait=off")]);
         }
         let _ = std::fs::write(&o.log, b"");
-        let child = Command::new(&qemu).args(&a).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped())
+        let child = crate::quiet::command(&qemu).args(&a).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped())
             .spawn().with_context(|| format!("Could not start {}", qemu.display()))?;
         Ok(Vm { child, log: o.log.clone(), qmp_port: o.qmp_port, _vars: vars })
     }
@@ -353,6 +355,7 @@ impl Vm {
                 '.' => vec!["dot".into()],
                 ',' => vec!["comma".into()],
                 ';' => vec!["semicolon".into()],
+                ':' => vec!["shift".into(), "semicolon".into()],
                 '$' => vec!["shift".into(), "4".into()],
                 '>' => vec!["shift".into(), "dot".into()],
                 '_' => vec!["shift".into(), "minus".into()],
@@ -402,7 +405,7 @@ impl Session {
     pub fn reset(&self) -> Result<()> {
         let img = find_tool("qemu-img").context("qemu-img was not found.")?;
         let _ = std::fs::remove_file(self.layer());
-        let out = Command::new(img).args(["create", "-q", "-f", "qcow2", "-F", "raw", "-b"]).arg(&self.base)
+        let out = crate::quiet::command(img).args(["create", "-q", "-f", "qcow2", "-F", "raw", "-b"]).arg(&self.base)
             .arg(self.layer()).output()?;
         if !out.status.success() {
             bail!("Could not prepare the test disk: {}", String::from_utf8_lossy(&out.stderr));
@@ -429,7 +432,7 @@ impl Session {
         let path = self.dir.join(format!("extra-{gb}gb.qcow2"));
         if !path.exists() {
             let img = find_tool("qemu-img").context("qemu-img was not found.")?;
-            let out = Command::new(img).args(["create", "-q", "-f", "qcow2"]).arg(&path).arg(format!("{gb}G")).output()?;
+            let out = crate::quiet::command(img).args(["create", "-q", "-f", "qcow2"]).arg(&path).arg(format!("{gb}G")).output()?;
             if !out.status.success() {
                 bail!("Could not create the extra disk: {}", String::from_utf8_lossy(&out.stderr));
             }

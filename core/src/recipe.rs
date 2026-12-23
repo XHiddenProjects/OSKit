@@ -659,6 +659,17 @@ impl Recipe {
     }
 
     /// Checks with messages meant for non-developers.
+    /// A command an app runs must exist and be switched on, or the app would only print "Unknown command".
+    fn check_command(&self, line: &str, owner: &str) -> Result<()> {
+        let word = line.split_whitespace().next().unwrap_or("");
+        let ok = word.is_empty()
+            || ALWAYS_COMMANDS.contains(&word)
+            || self.kernel.commands.iter().any(|c| c == word) && KERNEL_COMMANDS.contains(&word)
+            || self.kernel.custom_commands.iter().any(|c| c.name == word);
+        ensure!(ok, "\"{owner}\" runs the command \"{word}\", which does not exist or is switched off on the System step.");
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(!self.name.trim().is_empty(), "Give your operating system a name.");
         ensure!(self.vm.memory_mb >= 256, "The test machine needs at least 256 MB of memory.");
@@ -706,7 +717,11 @@ impl Recipe {
         for a in &self.kernel.desktop_apps {
             ensure!(a.items.len() <= 8, "A menu app can have at most 8 entries.");
             ensure!(a.description.chars().count() <= 60 && !a.description.contains(['\n', '\r']), "An app description is one line of at most 60 characters.");
+            if a.kind == AppKind::Command || !a.command.trim().is_empty() {
+                self.check_command(&a.command, &a.name)?;
+            }
             for i in &a.items {
+                self.check_command(&i.command, &i.label)?;
                 ensure!(!i.label.trim().is_empty() && i.label.chars().count() <= 24 && !i.label.contains(['\n', '\r', ';', '=']), "A menu entry needs a short name without ; or =.");
                 ensure!(i.command.len() <= 100 && !i.command.contains(['\n', '\r', ';']), "A menu entry's command must be one line of at most 100 characters, without ;.");
             }
@@ -918,7 +933,7 @@ impl Recipe {
         fullos.kernel.desktop_theme.full_os = true;
         fullos.kernel.desktop_theme.os_name = "My OS".into();
         fullos.kernel.desktop_apps = vec![
-            DesktopApp { name: "Tools".into(), description: "Quick commands.".into(), kind: AppKind::Menu, items: vec![MenuItem { label: "System info".into(), command: "info".into() }, MenuItem { label: "Memory".into(), command: "mem".into() }], ..Default::default() },
+            DesktopApp { name: "Tools".into(), description: "Quick commands.".into(), kind: AppKind::Menu, items: vec![MenuItem { label: "System info".into(), command: "sysinfo".into() }, MenuItem { label: "Memory".into(), command: "mem".into() }], ..Default::default() },
             DesktopApp { name: "Journal".into(), description: "A private notepad.".into(), kind: AppKind::Notes, in_store: true, ..Default::default() },
         ];
         let mut secure = base.clone();
@@ -968,7 +983,10 @@ mod tests {
         assert!(r.kernel.desktop_theme.full_os);
         r.kernel.desktop_apps[0].items[0].command = "a;b".into();
         assert!(r.validate().is_err());
-        r.kernel.desktop_apps[0].items[0].command = "info".into();
+        r.kernel.desktop_apps[0].items[0].command = "sysinfo".into();
+        r.kernel.desktop_apps[0].items[0].command = "nope".into();
+        assert!(r.validate().is_err());
+        r.kernel.desktop_apps[0].items[0].command = "sysinfo".into();
         r.kernel.desktop_theme.min_password = 2;
         assert!(r.validate().is_err());
     }

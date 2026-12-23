@@ -1,3 +1,6 @@
+pub mod quiet;
+pub mod relay;
+pub mod secureboot;
 pub mod cpio;
 pub mod image_builder;
 pub mod osl;

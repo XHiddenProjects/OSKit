@@ -14,6 +14,8 @@ pub struct Screen {
     /// Firmware that only offers block transfers (no direct memory): the picture is sent with `present`.
     gop: Option<uefi::boot::ScopedProtocol<GraphicsOutput>>,
     dirty: bool,
+    /// Where to draw the mouse arrow (None = hidden).
+    pub pointer: Option<(usize, usize)>,
     /// Off-screen copy used by the full desktop so redraws do not flicker (empty = draw directly).
     back: alloc::vec::Vec<u32>,
     pub w: usize,
@@ -69,7 +71,7 @@ impl Screen {
         let info = gop.current_mode_info();
         let (w, h) = info.resolution();
         if info.pixel_format() == PixelFormat::BltOnly {
-            let mut s = Screen { fb: core::ptr::null_mut(), gop: Some(gop), dirty: true, back: alloc::vec![0; w * h], w, h, stride: w, bgr: true, fg: 0xffffff, bg: 0, scale: 1, x: 0, y: 0 };
+            let mut s = Screen { fb: core::ptr::null_mut(), gop: Some(gop), dirty: true, pointer: None, back: alloc::vec![0; w * h], w, h, stride: w, bgr: true, fg: 0xffffff, bg: 0, scale: 1, x: 0, y: 0 };
             s.dirty = true;
             return Some(s);
         }
@@ -79,7 +81,7 @@ impl Screen {
             _ => return None,
         };
         let fb = gop.frame_buffer().as_mut_ptr().cast::<u32>();
-        Some(Screen { fb, gop: None, dirty: false, back: alloc::vec::Vec::new(), w, h, stride: info.stride(), bgr, fg: 0xffffff, bg: 0, scale: 1, x: 0, y: 0 })
+        Some(Screen { fb, gop: None, dirty: false, pointer: None, back: alloc::vec::Vec::new(), w, h, stride: info.stride(), bgr, fg: 0xffffff, bg: 0, scale: 1, x: 0, y: 0 })
     }
 
     fn native(&self, rgb: u32) -> u32 {
@@ -146,10 +148,38 @@ impl Screen {
         }
     }
 
+    /// Draws an arrow into the back buffer, remembering what was under it.
+    fn arrow_on(&mut self) -> alloc::vec::Vec<(usize, u32)> {
+        let mut saved = alloc::vec::Vec::new();
+        let Some((cx, cy)) = self.pointer else { return saved };
+        for row in 0..20usize {
+            let width = if row < 14 { row / 2 + 2 } else { 12usize.saturating_sub(row - 12) };
+            for col in 0..width.min(13) {
+                let (x, y) = (cx + col, cy + row);
+                if x >= self.w || y >= self.h {
+                    continue;
+                }
+                let i = y * self.stride + x;
+                saved.push((i, self.back[i]));
+                let edge = col == 0 || col + 1 == width.min(13) || row == 0 || row == 19;
+                self.back[i] = if edge { 0x000000 } else { 0xffffff };
+            }
+        }
+        saved
+    }
+
     pub fn present(&mut self) {
         if self.back.is_empty() {
             return;
         }
+        let saved = self.arrow_on();
+        self.present_raw();
+        for (i, c) in saved {
+            self.back[i] = c;
+        }
+    }
+
+    fn present_raw(&mut self) {
         self.dirty = false;
         if let Some(gop) = self.gop.as_mut() {
             // SAFETY: a BltPixel is four bytes (blue, green, red, reserved), the layout of our 0x00RRGGBB values.
