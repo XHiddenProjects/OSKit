@@ -31,7 +31,7 @@ Architecture: $arch
 Installed-Size: $size
 Maintainer: XHiddenProjects <noreply@users.noreply.github.com>
 Depends: libc6, pkexec | policykit-1
-Recommends: qemu-system-x86, qemu-system-arm, qemu-utils, ovmf, qemu-efi-aarch64, clang, lld, gcc, g++, golang, rustup
+Recommends: qemu-system-x86, qemu-system-arm, qemu-utils, ovmf, qemu-efi-aarch64, clang, lld, gcc, g++, golang, rustup, tor
 Homepage: https://github.com/XHiddenProjects/OSKit
 Description: Build your own operating system
  OSKit lets anyone design an operating system, test it in a virtual

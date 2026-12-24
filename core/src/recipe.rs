@@ -907,16 +907,6 @@ impl Recipe {
         tiny.boot.title = "Tiny Kernel".into();
         tiny.boot.background = [0, 0, 0];
         tiny.boot.accent = [0, 220, 120];
-        let mut rescue = base.clone();
-        rescue.name = "Rescue Stick".into();
-        rescue.linux.hostname = "rescue".into();
-        rescue.linux.welcome = "Rescue system ready. Your computer's drives are not touched until you say so.".into();
-        rescue.boot.title = "Rescue Stick".into();
-        rescue.boot.background = [60, 20, 20];
-        rescue.boot.accent = [255, 170, 60];
-        rescue.menu.enabled = true;
-        rescue.menu.title = "Rescue stick".into();
-        rescue.menu.entries = BootMenu::suggested(Kind::Linux);
         let mut iso = base.clone();
         iso.name = "Imported OS".into();
         iso.kind = Kind::Iso;
@@ -936,22 +926,10 @@ impl Recipe {
             DesktopApp { name: "Tools".into(), description: "Quick commands.".into(), kind: AppKind::Menu, items: vec![MenuItem { label: "System info".into(), command: "sysinfo".into() }, MenuItem { label: "Memory".into(), command: "mem".into() }], ..Default::default() },
             DesktopApp { name: "Journal".into(), description: "A private notepad.".into(), kind: AppKind::Notes, in_store: true, ..Default::default() },
         ];
-        let mut secure = base.clone();
-        secure.name = "Secure Linux".into();
-        secure.boot.title = "Secure Linux".into();
-        secure.linux.hostname = "secure".into();
-        secure.linux.welcome = "Authorised use only.".into();
-        secure.security.hardened_kernel = true;
-        secure.security.hardened_settings = true;
-        secure.security.limit_tools = true;
-        secure.security.serial_shell = false;
         vec![
             ("Mini Linux", "A small, fast, text-based Linux you can customize.", base),
             ("My own kernel", "A from-scratch OS with its own command line, written in Rust.", tiny),
-            ("Rescue stick", "Linux preset for looking after a broken computer.", rescue),
-            ("Desktop kernel", "Your own kernel with a desktop, windows and apps (keyboard controlled).", desk),
             ("Full operating system", "Installs itself on first start: account, network, settings, files and an App Store.", fullos),
-            ("Secure Linux", "Linux with password, hardened kernel and fewer tools. Set the password on the Security page.", secure),
             ("Use an existing OS", "Windows, Linux, Android or another system from an installer file (ISO).", iso),
         ]
     }

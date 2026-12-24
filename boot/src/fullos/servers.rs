@@ -94,7 +94,7 @@ pub fn start(port: u16) -> Result<(), String> {
     let listener = unsafe { Handle::from_ptr(child) }.ok_or("No handle.")?;
     let fail = |binding: &mut ScopedProtocol<Tcp4Binding>, m: String| -> Result<(), String> {
         // SAFETY: destroying the child we made.
-        unsafe { (binding.0.destroy_child)(&mut binding.0, listener.as_ptr()) };
+        let _ = unsafe { (binding.0.destroy_child)(&mut binding.0, listener.as_ptr()) };
         Err(m)
     };
     // SAFETY: closed (dropped) before the child is destroyed.
@@ -145,12 +145,12 @@ fn arm(s: &mut Server) -> bool {
 fn stop_server(mut s: Server) {
     if let Some(mut t) = s.tcp.take() {
         // SAFETY: cancels our pending accept.
-        unsafe { (t.0.cancel)(&mut t.0, ptr::null_mut()) };
+        let _ = unsafe { (t.0.cancel)(&mut t.0, ptr::null_mut()) };
         drop(t);
     }
     let _ = boot::close_event(s.ev);
     // SAFETY: destroying the child we made.
-    unsafe { (s.binding.0.destroy_child)(&mut s.binding.0, s.listener.as_ptr()) };
+    let _ = unsafe { (s.binding.0.destroy_child)(&mut s.binding.0, s.listener.as_ptr()) };
 }
 
 #[allow(static_mut_refs)]
@@ -167,7 +167,7 @@ pub fn poll(folder: &str, read: &dyn Fn(&str) -> Option<Vec<u8>>, list: &dyn Fn(
     {
         let tcp = s.tcp.as_mut().unwrap();
         // SAFETY: valid protocol.
-        unsafe { (tcp.0.poll)(&mut tcp.0) };
+        let _ = unsafe { (tcp.0.poll)(&mut tcp.0) };
     }
     let st = s.token.completion_token.status;
     if st == Status::NOT_READY {
@@ -192,7 +192,7 @@ fn wait<F: Fn() -> bool>(tcp: &mut ScopedProtocol<Tcp4>, done: F, ms: u64) -> bo
     let mut t = 0;
     while !done() {
         // SAFETY: valid protocol.
-        unsafe { (tcp.0.poll)(&mut tcp.0) };
+        let _ = unsafe { (tcp.0.poll)(&mut tcp.0) };
         boot::stall(Duration::from_micros(500));
         t += 1;
         if t > ms * 2 {
@@ -206,12 +206,12 @@ fn answer(s: &mut Server, child: Handle, folder: &str, read: &dyn Fn(&str) -> Op
     // SAFETY: closed before the child is destroyed.
     let Ok(mut tcp) = (unsafe { boot::open_protocol::<Tcp4>(boot::OpenProtocolParams { handle: child, agent: boot::image_handle(), controller: None }, boot::OpenProtocolAttributes::GetProtocol) }) else {
         // SAFETY: destroying the child accept gave us.
-        unsafe { (s.binding.0.destroy_child)(&mut s.binding.0, child.as_ptr()) };
+        let _ = unsafe { (s.binding.0.destroy_child)(&mut s.binding.0, child.as_ptr()) };
         return "open-failed".into();
     };
     t("answer");
     let mut buf = vec![0u8; 4096];
-    let mut frag = Tcp4FragmentData { fragment_length: 4096, fragment_buffer: buf.as_mut_ptr().cast() };
+    let frag = Tcp4FragmentData { fragment_length: 4096, fragment_buffer: buf.as_mut_ptr().cast() };
     let rx = Box::into_raw(Box::new(Tcp4ReceiveData { urgent_flag: false.into(), data_length: 4096, fragment_count: 1, fragment_table: [] }));
     // The fragment table is a flexible array: allocate header + one fragment together.
     // SAFETY: layout matches the UEFI definition (header followed by the fragment table).
@@ -239,7 +239,7 @@ fn answer(s: &mut Server, child: Handle, folder: &str, read: &dyn Fn(&str) -> Op
             let got = wait(&mut tcp, || unsafe { ptr::read_volatile(&(*tp2).completion_token.status) } != Status::NOT_READY, 2000);
             if !got {
                 // SAFETY: abort the receive so the buffers are free again.
-                unsafe { (tcp.0.cancel)(&mut tcp.0, &mut tok.completion_token) };
+                let _ = unsafe { (tcp.0.cancel)(&mut tcp.0, &mut tok.completion_token) };
             } else if tok.completion_token.status == Status::SUCCESS {
                 // SAFETY: the driver wrote data_length bytes into our buffer.
                 let n = unsafe { (*rx).data_length } as usize;
@@ -273,7 +273,7 @@ fn answer(s: &mut Server, child: Handle, folder: &str, read: &dyn Fn(&str) -> Op
     drop(tcp);
     t("dropped");
     // SAFETY: destroying the child accept gave us.
-    unsafe { (s.binding.0.destroy_child)(&mut s.binding.0, child.as_ptr()) };
+    let _ = unsafe { (s.binding.0.destroy_child)(&mut s.binding.0, child.as_ptr()) };
     t("destroyed");
     flush();
     note
@@ -329,7 +329,7 @@ fn send(tcp: &mut ScopedProtocol<Tcp4>, data: &mut Vec<u8>) {
         t(if ok { "tx completed" } else { "tx timed out" });
         if !ok {
             // SAFETY: abort.
-            unsafe { (tcp.0.cancel)(&mut tcp.0, &mut tok.completion_token) };
+            let _ = unsafe { (tcp.0.cancel)(&mut tcp.0, &mut tok.completion_token) };
         }
     }
     defer(ev);

@@ -49,7 +49,7 @@ pub fn set_defaults(block: bool, strip: bool, private: bool) {
 
 fn load_opts() -> Opts {
     let c = Config::parse(read_text(SETTINGS).as_bytes());
-    Opts { home: c.str("home", "https://html.duckduckgo.com/html/").to_string(), search: c.num("search", 0) as usize % ENGINES.len(), block: c.num("block", 1) == 1, strip: c.num("strip", 1) == 1, https_only: c.num("https_only", 0) == 1, private: c.num("private", 0) == 1, relay: c.str("relay", "").to_string(), use_relay: c.num("use_relay", 0) == 1, token: c.str("token", "").to_string(), country: c.str("country", "").to_string(), backup: c.str("backup", "").to_string() }
+    Opts { home: c.str("home", "about:start").to_string(), search: c.num("search", 0) as usize % ENGINES.len(), block: c.num("block", 1) == 1, strip: c.num("strip", 1) == 1, https_only: c.num("https_only", 0) == 1, private: c.num("private", 0) == 1, relay: c.str("relay", "").to_string(), use_relay: c.num("use_relay", 0) == 1, token: c.str("token", "").to_string(), country: c.str("country", "").to_string(), backup: c.str("backup", "").to_string() }
 }
 
 fn save_opts(o: &Opts) {
@@ -420,7 +420,38 @@ fn render(html: &str, url: &str, cols: usize, o: &Opts) -> Page {
     Page { url: url.to_string(), title: if title.is_empty() { host_of(url).to_string() } else { title }, lines, links, blocked, secure: url.starts_with("https://") }
 }
 
+/// The built-in start page: works with no network, and explains what the browser can reach.
+fn start_page(o: &Opts) -> Page {
+    let mut lines: Vec<String> = Vec::new();
+    let mut links: Vec<String> = Vec::new();
+    let mut add = |lines: &mut Vec<String>, text: &str, url: &str| {
+        links.push(url.to_string());
+        lines.push(format!("  {text} [{}]", links.len()));
+    };
+    lines.push("Welcome to the OSKit browser.".into());
+    lines.push("Private by design: no scripts, no cookies, no trackers, no third-party content.".into());
+    lines.push(String::new());
+    lines.push("Try a site (type its number, or use Menu > Go to address):".into());
+    add(&mut lines, "Example page", "http://example.com/");
+    add(&mut lines, "NeverSSL (a plain test page)", "http://neverssl.com/");
+    add(&mut lines, "The first website ever made", "http://info.cern.ch/");
+    lines.push(String::new());
+    lines.push("Sites on your own network work too, for example 10.0.2.2 on the computer running this VM.".into());
+    lines.push(String::new());
+    if o.use_relay && !o.relay.is_empty() {
+        lines.push("Privacy relay: ON. HTTPS sites such as https://google.com work through it.".into());
+    } else {
+        lines.push("HTTPS sites (https://google.com and most of the web) need either TLS support in this".into());
+        lines.push("computer's firmware, or the privacy relay: start it in the OSKit app (Privacy relay page),".into());
+        lines.push("then enter its address in Menu > Settings and privacy and turn Hide my IP on.".into());
+    }
+    Page { url: "about:start".into(), title: "Start".into(), lines, links, blocked: 0, secure: true }
+}
+
 fn load(ui: &mut Ui, url: &str, o: &Opts, user: &str) -> Option<Page> {
+    if url == "about:start" {
+        return Some(start_page(o));
+    }
     let mut url = if o.strip { clean_url(url) } else { url.to_string() };
     if o.https_only && url.starts_with("http://") {
         url = url.replacen("http://", "https://", 1);
@@ -439,7 +470,12 @@ fn load(ui: &mut Ui, url: &str, o: &Opts, user: &str) -> Option<Page> {
     let _ = h;
     match http_get(ui, &url, o) {
         Err(e) => {
-            notice(ui, "Page not loaded", &e);
+            let hint = if url.starts_with("https://") && !(o.use_relay && !o.relay.is_empty()) {
+                "\n\nWhat to do: this firmware cannot open HTTPS sites by itself. Start the privacy relay in the OSKit app (Privacy relay page) and enter its address in Menu > Settings and privacy. Plain http:// sites and sites on your network work without it."
+            } else {
+                ""
+            };
+            notice(ui, "Page not loaded", &format!("{e}{hint}"));
             None
         }
         Ok(f) => {
@@ -568,7 +604,6 @@ pub fn run(ui: &mut Ui, user: &str) {
             if n >= 1 && n <= p.links.len() && (n * 10 > p.links.len()) {
                 let url = p.links[n - 1].clone();
                 typed.clear();
-                action = Some(100);
                 fwd.clear();
                 back.push(p.url.clone());
                 if let Some(np) = load(ui, &url, &o, user) {
@@ -764,7 +799,7 @@ fn settings(ui: &mut Ui, o: &mut Opts, user: &str) {
     match form(ui, "Browser settings", &mut it, "Scripts, images, cookies and third-party content are never loaded; that is not a setting.") {
         Some(11) => {
             let h = val(&it, 0);
-            o.home = if h.starts_with("http") { h } else { o.home.clone() };
+            o.home = if h.starts_with("http") || h == "about:start" { h } else { o.home.clone() };
             o.search = sel_of(&it, 1);
             o.block = sel_of(&it, 2) == 0;
             o.strip = sel_of(&it, 3) == 0;

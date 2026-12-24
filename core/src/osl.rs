@@ -1619,7 +1619,7 @@ mod tests {
             let d = std::env::temp_dir().join("osl-friendly");
             let _ = std::fs::create_dir_all(&d);
             std::fs::write(d.join("a.rs"), code).unwrap();
-            if std::process::Command::new("rustc").arg(d.join("a.rs")).arg("-o").arg(d.join("a")).status().map_or(false, |s| s.success()) {
+            if std::process::Command::new("rustc").arg("-Awarnings").arg(d.join("a.rs")).arg("-o").arg(d.join("a")).status().map_or(false, |s| s.success()) {
                 let o = std::process::Command::new(d.join("a")).output().unwrap();
                 assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "6");
             }

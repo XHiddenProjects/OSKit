@@ -13,10 +13,11 @@ pub enum Tool {
     Zig,
     Go,
     Rust,
+    Tor,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 5] = [Tool::Qemu, Tool::Clang, Tool::Zig, Tool::Go, Tool::Rust];
+    pub const ALL: [Tool; 6] = [Tool::Qemu, Tool::Clang, Tool::Zig, Tool::Go, Tool::Rust, Tool::Tor];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -25,6 +26,7 @@ impl Tool {
             Tool::Zig => "Zig",
             Tool::Go => "Go",
             Tool::Rust => "Rust (with the boot and Linux targets)",
+            Tool::Tor => "Tor (private browsing through other countries)",
         }
     }
 
@@ -35,6 +37,7 @@ impl Tool {
             Tool::Zig => "Programs for Linux from any computer (C, C++, Zig, OSKit language)",
             Tool::Go => "Programs in Go (and the OSKit language)",
             Tool::Rust => "Programs in Rust (and the OSKit language)",
+            Tool::Tor => "The Privacy relay: leaving from a country you choose",
         }
     }
 
@@ -49,6 +52,7 @@ impl Tool {
             Tool::Zig => toolchain::available(Lang::Zig, Target::Linux, Arch::X86_64),
             Tool::Go => toolchain::available(Lang::Go, Target::Linux, Arch::X86_64),
             Tool::Rust => toolchain::available(Lang::Rust, Target::Uefi, Arch::X86_64) && toolchain::available(Lang::Rust, Target::Linux, Arch::X86_64),
+            Tool::Tor => crate::relay::find_tor().is_some(),
         }
     }
 }
@@ -133,6 +137,9 @@ pub fn commands(tool: Tool, m: Manager) -> Vec<Vec<String>> {
         (Tool::Clang, Manager::Pacman) => one(&["clang", "lld", "gcc"]),
         (Tool::Clang, Manager::Zypper) => one(&["clang", "lld", "gcc", "gcc-c++"]),
         (Tool::Zig, Manager::Winget) => one(&["zig.zig"]),
+        // Windows: Tor Browser carries its own tor program, which OSKit finds in its folder.
+        (Tool::Tor, Manager::Winget) => one(&["TorProject.TorBrowser"]),
+        (Tool::Tor, _) => one(&["tor"]),
         (Tool::Zig, Manager::Brew) => one(&["zig"]),
         (Tool::Zig, Manager::Pacman) => one(&["zig"]),
         (Tool::Zig, _) => Vec::new(),

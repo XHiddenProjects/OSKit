@@ -31,6 +31,7 @@ Recommends: gcc
 Recommends: gcc-c++
 Recommends: golang
 Recommends: rustup
+Recommends: tor
 AutoReqProv: no
 %global debug_package %{nil}
 %define __os_install_post %{nil}

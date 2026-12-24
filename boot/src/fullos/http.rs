@@ -134,7 +134,7 @@ fn one(c: &mut Client, url: &str, max: usize) -> Result<Response, String> {
     msg.header = hdrs.as_mut_ptr();
     let mut tok = HttpToken { status: Status::NOT_READY, message: &mut msg, ..Default::default() };
     c.http.as_mut().unwrap().request(&mut tok).map_err(|e| {
-        if url.starts_with("https://") { alloc::format!("Secure connection failed ({:?}). This firmware may not support HTTPS.", e.status()) } else { alloc::format!("The request failed ({:?}).", e.status()) }
+        if url.starts_with("https://") { alloc::format!("Secure (HTTPS) sites could not be opened ({:?}). This computer's firmware may not support HTTPS. Set up the privacy relay (Menu > Settings and privacy): it opens secure sites for you.", e.status()) } else { alloc::format!("The request failed ({:?}).", e.status()) }
     })?;
     let st = c.wait(&mut tok, 40).map_err(|e| alloc::format!("The site did not answer ({:?}).", e.status()))?;
     if st != Status::SUCCESS {

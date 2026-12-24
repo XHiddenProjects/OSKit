@@ -1,5 +1,5 @@
 ; Windows setup program (.exe). Build:
-;   ISCC.exe /DVersion=0.5.0 /DSourceDir=<folder with oskit.exe and base\> /DOutDir=<output folder> /DIconFile=<oskit.ico> oskit.iss
+;   ISCC.exe /DVersion=0.6.0 /DSourceDir=<folder with oskit.exe and base\> /DOutDir=<output folder> /DIconFile=<oskit.ico> oskit.iss
 #ifndef Version
   #define Version "0.0.0"
 #endif
@@ -28,7 +28,7 @@ WizardStyle=modern
 
 [Tasks]
 Name: desktopicon; Description: "Create a &desktop shortcut"; Flags: unchecked
-Name: tools; Description: "Download and install QEMU (virtual machine), LLVM/clang, Go, Zig and Rust with winget (needs internet, can take several minutes)"
+Name: tools; Description: "Download and install QEMU (virtual machine), LLVM/clang, Go, Zig, Rust and Tor (for the privacy relay) with winget (needs internet, can take several minutes)"
 
 [Files]
 Source: "{#SourceDir}\oskit.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -44,7 +44,7 @@ Name: "{autodesktop}\OSKit"; Filename: "{app}\oskit.exe"; Tasks: desktopicon
 [Run]
 ; Optional and visible. OSKit itself installs the missing programs with winget and remembers which ones,
 ; so the uninstaller can remove exactly those again.
-Filename: "{app}\oskit.exe"; Parameters: "install-tools"; StatusMsg: "Installing QEMU, LLVM, Go, Zig and Rust (this can take several minutes)..."; Flags: runhidden waituntilterminated; Tasks: tools
+Filename: "{app}\oskit.exe"; Parameters: "install-tools"; StatusMsg: "Installing QEMU, LLVM, Go, Zig, Rust and Tor (this can take several minutes)..."; Flags: runhidden waituntilterminated; Tasks: tools
 Filename: "{app}\oskit.exe"; Description: "Start OSKit"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

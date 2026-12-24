@@ -3,6 +3,41 @@
 All notable changes to OSKit are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-23
+
+### Added
+- Mouse, touch and keyboard in the full operating system: USB mice, touch screens and tablets (with a drawn pointer), click and long-press/right-click, mouse wheel scrolling. The keyboard still works everywhere.
+- Right-click (or long-press) menus on desktop icons and list items: open, pin to or unpin from the taskbar, properties, uninstall.
+- Pinned apps on the taskbar, a network icon with the address in the top bar, a battery outline when the computer reports a battery (the charge level cannot be read by firmware, so no percentage is shown), and a VPN badge while the browser's privacy tunnel is on.
+- Task Manager (small background services that run between key presses, with start and stop) and Device Manager (PCI, storage, network, display, USB and input devices, plus loading `.efi` drivers from `\oskit\drivers`, administrators only).
+- Running programs: `.efi` programs (including `.exe` files built for UEFI) and scripts (`.sh`, `.bat`, `.cmd`, `.osk`, `.run`, run line by line through the OSKit shell). Programs for Windows, Linux or macOS are recognised and explained, not run.
+- Web browser: text-first and private by design. It never runs scripts or loads images, frames, cookies or third-party content; blocks known ad and tracking hosts, strips tracking parameters, offers HTTPS-only mode, history, bookmarks, downloads (never run automatically) and page info. Works with websites on the local network and the internet. Extensions (a small store of reviewed packs that only block sites or filter text, plus your own site lists) and an on-device page assistant (summaries and questions).
+- Privacy relay built into the OSKit app (new "Privacy relay" page), running on the same computer: leave from this computer, through the Tor network from a country you pick (about 50 countries, needs the free `tor` program), or through your own proxies tagged by country. Relays can be chained for more than one hop, and backup relays are tried if one does not answer. A direct connection is never used as a backup, because it would show your real address. A standalone version for another computer is in `docs/relay/oskit-relay.py`. The browser has relay, token, exit country and backup relay settings.
+- Secure Boot signing (new "Secure Boot" page): makes your own signing key, signs the boot program of every new build (needs `sbsigntool` or `osslsigncode`), and puts the public certificate on the disk to enrol in the computer's firmware. Secure Boot status is shown in About.
+- Network and Servers app in the full OS: adapters and addresses, fixed or automatic address, Wi-Fi scan with signal bars (only where the firmware has a Wi-Fi driver), connection test, and a web server that shares the Shared folder (runs in the background, administrators only).
+- A longer first-start setup: how the computer will be used, privacy choices for the browser, and a review of your name, account and choices before anything is written.
+- OSL: `loop`, `until`, `unless` and `repeat` statements, available in every target language.
+
+### Changed
+- A shorter list of starting points: Mini Linux, My own kernel, Full operating system and Use an existing OS (rescue and secure setups are options of the others).
+- Tor is installed with OSKit (Windows installer task, macOS install script, Debian and Fedora recommended packages, and the Tools page) so the privacy relay can pick a country.
+- A more refined look for the app: tighter corners, soft shadows, slimmer scrollbars.
+- The Windows app no longer flashes command windows when it runs tools.
+- The build is split into a reusable workflow. If GitHub cannot start a macOS runner, the Mac apps are rebuilt on macOS 14, then macOS 15, and a release is published only when every system has its files.
+
+### Fixed
+- Pop-up messages in the full OS no longer run past the edge of their card, and the network message lists each network card once.
+- The mouse pointer is drawn as soon as a mouse is found, instead of after the first movement.
+- A clearer message when a secure (HTTPS) site cannot be opened, pointing to the privacy relay.
+- Code scanning alert "Access of invalid pointer" in the Wi-Fi scan (reported twice): the answer from the Wi-Fi driver is now checked for null and read through typed, aligned references with a capped count.
+- Compiler warnings about an unused value and a deprecated id function in the app.
+
+### Security
+- The built-in relay listens only on 127.0.0.1, needs a token and refuses addresses on your own network. The signing key stays on your computer and is never written to a disk. The web server shares only the Shared folder, answers only GET, and sends no scripts.
+- Loading a driver or running an `.efi` program gives it full control of the computer. Administrators must confirm, and downloads are never run automatically.
+- The privacy relay hides your address from websites but not from the relay or its exit: whoever runs it can see which pages you open. Use HTTPS sites. This is not a VPN and does not encrypt the rest of the computer's traffic.
+- The boot program is signed only if you turn signing on and enrol your certificate. Otherwise, with Secure Boot on, turn it off or enrol your own key to start it. Not tested on real hardware.
+
 ## [0.5.0] - 2026-12-21
 
 ### Added
@@ -11,24 +46,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Install on this computer (Settings): copies the finished operating system onto a disk of the computer and makes it the first start-up choice, so the computer starts it by itself with the USB stick removed. Administrators only, with a typed ERASE and the account password. The disk you are running from is never offered.
 - Drawn app pictures on the desktop (folder, gear, bag, terminal, information, notepad, calculator, chart).
 - Command check: apps and menu entries can only use commands that exist, and the command picker lists every real command.
-- Mouse, touch and keyboard in the full operating system: USB mice, touch screens and tablets (with a drawn pointer), click and long-press/right-click, mouse wheel scrolling. The keyboard still works everywhere.
-- Right-click (or long-press) menus on desktop icons and list items: open, pin to or unpin from the taskbar, properties, uninstall.
-- Pinned apps on the taskbar and a network icon with the address in the top bar. A battery outline is shown when the computer reports a battery.
-- Task Manager (small background services that run between key presses, with start and stop) and Device Manager (PCI, storage, network, display, USB and input devices, plus loading `.efi` drivers from `\oskit\drivers`, administrators only).
-- Running programs: `.efi` programs (including `.exe` files built for UEFI) and scripts (`.sh`, `.bat`, `.cmd`, `.osk`, `.run`, run line by line through the OSKit shell). Programs for Windows, Linux or macOS are recognised and explained, not run.
-- Web browser: text-first and private by design. It never runs scripts or loads images, frames, cookies or third-party content; blocks known ad and tracking hosts, strips tracking parameters, offers HTTPS-only mode, history, bookmarks, downloads (never run automatically) and page info. Works with websites on the local network and the internet.
-- Privacy relay (`docs/relay/oskit-relay.py`): a small program you run on another computer. Set its address in the browser settings and "Hide my IP" makes websites see the relay's address instead of the computer's. Local addresses are never sent through it.
-- Secure Boot status shown in About.
-- The Windows app no longer flashes command windows when it runs tools.
-- Privacy relay now built into the OSKit app (new "Privacy relay" page) and running on the same computer: leave from this computer, through the Tor network from a country you pick (about 50 countries, needs the free `tor` program), or through your own proxies tagged by country. Relays can be chained for more than one hop. The relay only listens on this computer and needs a token.
-- Secure Boot signing (new "Secure Boot" page): makes your own signing key, signs the boot program of every new build (needs `sbsigntool` or `osslsigncode`), and puts the public certificate on the disk to enrol in the computer's firmware.
-- Network and Servers app in the full OS: adapters and addresses, fixed or automatic address, Wi-Fi scan with signal bars (only where the firmware has a Wi-Fi driver), connection test, and a web server that shares the Shared folder (runs in the background, administrators only).
-- Browser extensions (a small store of reviewed packs that only block sites or filter text, plus your own site lists) and an on-device page assistant (summaries and questions, with its name and length settable). Exit country setting for the relay.
-- Backup relays: if the first relay (or a proxy) does not answer, the next one is tried, in the app's Privacy relay page and in the browser's settings. A direct connection is never used as a backup, because it would show your real address.
-- VPN badge in the top bar while the browser's privacy tunnel is on.
-- A longer first-start setup: how the computer will be used, privacy choices for the browser, and a review of your name, account and choices before anything is written.
-- OSL: `loop`, `until`, `unless` and `repeat` statements, available in every target language.
-- A more refined look for the app: tighter corners, soft shadows, slimmer scrollbars.
 
 ### Changed
 - Updated getrandom to 0.4.
@@ -36,17 +53,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The text editor holds up to 8000 characters.
 
 ### Fixed
-- Code scanning alert "Access of invalid pointer" (second report): the Wi-Fi scan now checks for a null answer and reads entries only through checked, aligned references.
-- The build no longer fails when GitHub cannot start a macOS runner: the Mac apps are rebuilt on macOS 14, then macOS 15, and a release is only published when every system has its files.
-- Code scanning alert "Access of invalid pointer" in the Wi-Fi scan: the answer from the Wi-Fi driver is now read with a typed layout, an alignment check and a capped count.
 - The built-in "Tools" menu used a command that does not exist (`info`); it now uses `sysinfo`.
 - An ISO written to a USB stick did not start under Rufus.
 
 ### Security
-- The built-in relay listens only on 127.0.0.1 and refuses addresses on your own network. The signing key stays on your computer and is never written to a disk. The web server shares only the Shared folder, answers only GET, and sends no scripts.
-- Loading a driver or running an `.efi` program gives it full control of the computer. Administrators must confirm, and downloads are never run automatically.
-- The privacy relay hides your address from websites but not from the relay: whoever runs it can see which pages you open. Put HTTPS in front of it and run it yourself. This is not a VPN and does not encrypt the rest of the computer's traffic.
-- OSKit's boot program is not signed. With Secure Boot on, turn it off or enrol your own key to start it.
 - Installing to a disk needs an administrator, a typed ERASE and the password again, and only lists other writable disks.
 - Permissions are access control inside the OSKit operating system, not encryption: anyone who can take the disk out can read it elsewhere.
 - The password hash file is hidden from the file manager.

@@ -378,7 +378,7 @@ fn desktop_preview(ui: &mut egui::Ui, t: &DesktopTheme, apps: &[DesktopApp], tit
         p.text(sq.center(), Align2::CENTER_CENTER, name.chars().next().unwrap_or('?'), FontId::monospace(size * 0.55), Color32::BLACK);
     };
     // Where windows may appear.
-    let mut area = rect;
+    let area: Rect;
     match t.layout {
         DesktopLayout::Taskbar => {
             let bh = rect.height() * 0.09;
@@ -484,7 +484,7 @@ fn osl_tools(ui: &mut egui::Ui, id: &str, source: &str, target: Target) {
         Err(e) => { ui.label(RichText::new(e).color(DANGER)); }
     }
     ui.collapsing("Show it as C, C++, Rust, Go or Zig", |ui| {
-        let key = egui::Id::new(("osl-lang", id));
+        let key = egui::Id::unique(("osl-lang", id));
         let options: &[Lang] = toolchain::osl_backends(target);
         let mut pick: Lang = ui.data_mut(|d| d.get_temp(key)).unwrap_or(options[0]);
         if !options.contains(&pick) { pick = options[0]; }
@@ -526,8 +526,8 @@ fn vm_options(r: &Recipe, dir: &Path, extra: Option<PathBuf>) -> vm::Options {
     o.network = r.vm.network;
     o.acceleration = r.vm.acceleration;
     o.extra_disk = extra;
-    // Graphical systems need a pointer; Windows and similar need devices they already know.
-    o.pointer = r.kind == Kind::Iso;
+    // A mouse/touch pointer for every system (the full OS and graphical systems use it).
+    o.pointer = true;
     o.compat = r.kind == Kind::Iso && r.os_family.compatible_devices();
     o
 }
@@ -1214,7 +1214,7 @@ impl App {
                                 Err(e) => { ui.label(RichText::new(e).color(DANGER)); }
                             }
                             ui.collapsing("Try it here", |ui| {
-                                let id = egui::Id::new(("try-args", i));
+                                let id = egui::Id::unique(("try-args", i));
                                 let mut args: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_else(|| "5".to_string());
                                 ui.horizontal(|ui| { ui.label("Words typed after the name:"); ui.add(egui::TextEdit::singleline(&mut args).desired_width(160.0)); });
                                 ui.data_mut(|d| d.insert_temp(id, args.clone()));

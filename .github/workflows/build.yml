@@ -156,7 +156,7 @@ jobs:
         run: |
           ver="$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)"
           # Reuse a release that already exists for this version, whether its tag is
-          # "v0.5.0" or "0.5.0", so a second copy is never created.
+          # "v0.6.0" or "0.6.0", so a second copy is never created.
           tag=""
           for c in "v$ver" "$ver"; do
             if gh release view "$c" >/dev/null 2>&1; then tag="$c"; break; fi

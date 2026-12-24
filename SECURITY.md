@@ -18,7 +18,7 @@ We will credit you in the release notes unless you prefer to stay anonymous.
 
 ## Supported versions
 
-Only the latest release receives security fixes while OSKit is on 0.x (currently **0.5.0**). Older versions should be updated.
+Only the latest release receives security fixes while OSKit is on 0.x (currently **0.6.0**). Older versions should be updated.
 
 ## What counts as a security issue
 

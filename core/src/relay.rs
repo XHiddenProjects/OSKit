@@ -73,9 +73,28 @@ pub fn random_token() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-pub fn tor_installed() -> bool {
+/// Finds the `tor` program: on the PATH, or inside a Tor Browser folder (Windows, macOS).
+pub fn find_tor() -> Option<PathBuf> {
     crate::toolchain::refresh_path();
-    crate::toolchain::on_path("tor").is_some()
+    if let Some(p) = crate::toolchain::on_path("tor") {
+        return Some(p);
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(h) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let h = PathBuf::from(h);
+        dirs.push(h.join("Desktop/Tor Browser/Browser/TorBrowser/Tor"));
+        dirs.push(h.join("AppData/Local/Tor Browser/Browser/TorBrowser/Tor"));
+        dirs.push(h.join("Applications/Tor Browser.app/Contents/MacOS/Tor"));
+    }
+    dirs.push(PathBuf::from("/Applications/Tor Browser.app/Contents/MacOS/Tor"));
+    if let Some(p) = std::env::var_os("LOCALAPPDATA") {
+        dirs.push(PathBuf::from(p).join("Tor Browser/Browser/TorBrowser/Tor"));
+    }
+    dirs.into_iter().flat_map(|d| [d.join("tor.exe"), d.join("tor")]).find(|p| p.is_file())
+}
+
+pub fn tor_installed() -> bool {
+    find_tor().is_some()
 }
 
 /// Shown in the app while the relay starts.
@@ -177,7 +196,7 @@ pub fn country_name(cc: &str) -> String {
 }
 
 fn start_tor(cc: &str, dir: &Path, st: &Arc<Mutex<Status>>, stop: &Arc<AtomicBool>) -> Result<(Child, u16)> {
-    let tor = crate::toolchain::on_path("tor").ok_or_else(|| anyhow!("The free Tor program is not installed. Install \"tor\" with your package manager, then start the relay again."))?;
+    let tor = find_tor().ok_or_else(|| anyhow!("The free Tor program is not installed. Install \"tor\" with your package manager, then start the relay again."))?;
     if !cc.is_empty() && !COUNTRIES.iter().any(|(c, _)| *c == cc) {
         bail!("Unknown country code.");
     }

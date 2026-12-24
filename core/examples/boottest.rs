@@ -145,7 +145,7 @@ fn main() -> anyhow::Result<()> {
     }
     o.qmp_port = Some(14000 + std::process::id() as u16 % 1000);
     let mut v = vm::Vm::start(Some(&sess.layer()), &dir, &o)?;
-    let want = if a[2] == "programs" { "programs-done" } else if a[2] == "login" { "OSKIT_UNLOCKED" } else if a[2] == "desktop" || a[2].starts_with("desk") && a[2] != "desk2" { "OSKIT_APP Notes" } else if a[2] == "desk2" { "OSKIT_APP Sys" } else if a[2] == "secure" { "Password:" } else if (a[2] == "fullos" || a[2] == "installdisk" || a[2] == "mouse" || a[2] == "browser" || a[2] == "server") { "OSKIT_OS" } else if a[2] == "menu" { "OSKIT_MENU entry=1" } else if a[2] == "menutimeout" { "OSKIT_MENU entry=2" } else if r.kind == Kind::Linux { "BusyBox v1" } else if r.kernel.standalone { "OSKIT_STANDALONE" } else { "OSKIT_READY" };
+    let want = if a[2] == "programs" { "programs-done" } else if a[2] == "login" { "OSKIT_UNLOCKED" } else if a[2] == "desktop" || a[2].starts_with("desk") && a[2] != "desk2" { "OSKIT_APP Notes" } else if a[2] == "desk2" { "OSKIT_APP Sys" } else if a[2] == "secure" { "Password:" } else if a[2] == "fullos" || a[2] == "installdisk" || a[2] == "mouse" || a[2] == "browser" || a[2] == "server" { "OSKIT_OS" } else if a[2] == "menu" { "OSKIT_MENU entry=1" } else if a[2] == "menutimeout" { "OSKIT_MENU entry=2" } else if r.kind == Kind::Linux { "BusyBox v1" } else if r.kernel.standalone { "OSKIT_STANDALONE" } else { "OSKIT_READY" };
     let t = if arch == Arch::Aarch64 { 300 } else { 120 };
     std::thread::sleep(Duration::from_millis(500));
     eprintln!("qemu said: {}", v.error_text());
@@ -296,6 +296,10 @@ fn main() -> anyhow::Result<()> {
             let r3 = get("/nothing.txt");
             eprintln!("--- {}\n--- {}\n--- {}", r1.lines().next().unwrap_or(""), r2.lines().next().unwrap_or(""), r3.lines().next().unwrap_or(""));
             if let Some(p) = a.get(3) { v.screenshot(std::path::Path::new(&format!("{p}.6served.ppm")))?; }
+            for _ in 0..2 { key(&v, "down")?; }
+            key(&v, "ret")?; // Open: privacy tunnel notice
+            std::thread::sleep(Duration::from_secs(1));
+            if let Some(p) = a.get(3) { v.screenshot(std::path::Path::new(&format!("{p}.7notice.ppm")))?; }
             let ok = r1.starts_with("HTTP/1.1 200") && r1.contains("Shared files") && r2.starts_with("HTTP/1.1 400") && r3.starts_with("HTTP/1.1 404");
             eprintln!("{}", if ok { "PASS: web server answered" } else { "FAIL: web server" });
             std::process::exit(i32::from(!ok));

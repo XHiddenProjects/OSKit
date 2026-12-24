@@ -625,11 +625,54 @@ fn val(items: &[It], i: usize) -> String {
     }
 }
 
+/// Shortens one line to `cols` characters, ending in "..." when something was cut.
+fn clip(t: &str, cols: usize) -> String {
+    if t.chars().count() <= cols {
+        return t.to_string();
+    }
+    let mut o: String = t.chars().take(cols.saturating_sub(3)).collect();
+    o.push_str("...");
+    o
+}
+
+/// Breaks text into lines of at most `cols` characters (at spaces where possible), keeping line breaks.
+fn wrap(t: &str, cols: usize) -> Vec<String> {
+    let cols = cols.max(10);
+    let mut out = Vec::new();
+    for para in t.split('\n') {
+        let mut cur = String::new();
+        for word in para.split(' ') {
+            let mut word = word;
+            while word.chars().count() > cols {
+                if !cur.is_empty() {
+                    out.push(core::mem::take(&mut cur));
+                }
+                let cut: String = word.chars().take(cols).collect();
+                word = &word[cut.len()..];
+                out.push(cut);
+            }
+            if cur.is_empty() {
+                cur = word.to_string();
+            } else if cur.chars().count() + 1 + word.chars().count() <= cols {
+                cur.push(' ');
+                cur.push_str(word);
+            } else {
+                out.push(core::mem::take(&mut cur));
+                cur = word.to_string();
+            }
+        }
+        out.push(cur);
+    }
+    out
+}
+
 /// Shows a form until a button is chosen. Returns the button's index, or `None` for Esc.
 fn form(ui: &mut Ui, title: &str, items: &mut [It], err: &str) -> Option<usize> {
     let mut focus = items.iter().position(|i| !matches!(i, It::Info(_))).unwrap_or(0);
     loop {
-        let rows: usize = items.iter().map(|i| match i { It::Info(t) => t.lines().count().max(1) + 1, _ => 2 }).sum::<usize>() + if err.is_empty() { 0 } else { 1 };
+        // A little spare room, so text never touches the card's edge.
+        let cols = ((720usize.min(ui.size().0.saturating_sub(40)).saturating_sub(56)) / CW).saturating_sub(2);
+        let rows: usize = items.iter().map(|i| match i { It::Info(t) => wrap(t, cols).len().max(1) + 1, _ => 2 }).sum::<usize>() + if err.is_empty() { 0 } else { 1 };
         ui.wallpaper();
         let (x, mut y, cw) = ui.centered_card(title, rows + 1, 720);
         let (tc, acc, win) = (ui.text_col(), ui.accent(), ui.win_col());
@@ -639,8 +682,8 @@ fn form(ui: &mut Ui, title: &str, items: &mut [It], err: &str) -> Option<usize> 
             let on = n == focus;
             match it {
                 It::Info(t) => {
-                    for l in t.lines() {
-                        ui.s().text_at(l, x + 28, y, 1, dim);
+                    for l in wrap(t, cols) {
+                        ui.s().text_at(&clip(&l, cols + 2), x + 28, y, 1, dim);
                         y += 22;
                     }
                     if t.is_empty() {
@@ -758,7 +801,7 @@ fn list_w(ui: &mut Ui, title: &str, sub: &str, rows: &[String], buttons: &[&str]
         let (tc, acc, win) = (ui.text_col(), ui.accent(), ui.win_col());
         let dim = rgb(tc, win, 2, 5);
         let r = ui.radius().min(8);
-        ui.s().text_at(sub, x + 28, y, 1, dim);
+        ui.s().text_at(&clip(sub, (cw - 56) / CW), x + 28, y, 1, dim);
         y += 30;
         let first = sel.saturating_sub(shown - 1);
         if rows.is_empty() {
@@ -771,7 +814,7 @@ fn list_w(ui: &mut Ui, title: &str, sub: &str, rows: &[String], buttons: &[&str]
             if i == sel {
                 s.round_rect(x + 20, y - 4, cw - 40, 24, r, acc);
             }
-            s.text_at(row, x + 30, y, 1, if i == sel { 0x000000 } else { tc });
+            s.text_at(&clip(row, (cw - 60) / CW), x + 30, y, 1, if i == sel { 0x000000 } else { tc });
             y += 22;
         }
         y += 14;
@@ -916,11 +959,20 @@ fn apply_network(sys: &Sys) -> String {
         return "No network adapter was found.".into();
     }
     let mut report = String::new();
+    let mut done: Vec<String> = Vec::new();
     for n in &list {
+        // The firmware lists one entry per network layer of the same card: report each card once.
+        if done.contains(&n.mac) {
+            continue;
+        }
         let Ok(mut c) = Ip4Config2::new(n.handle) else {
-            report.push_str(&format!("{}: no network stack in the firmware. ", n.mac));
+            if !list.iter().any(|o| o.mac == n.mac && Ip4Config2::new(o.handle).is_ok()) {
+                report.push_str(&format!("{}: no network stack in the firmware. ", n.mac));
+                done.push(n.mac.clone());
+            }
             continue;
         };
+        done.push(n.mac.clone());
         if sys.net_static {
             let (Some(ip), Some(mask)) = (ipv4(&sys.ip), ipv4(&sys.mask)) else {
                 report.push_str("The address or mask is not valid. ");
@@ -2799,6 +2851,11 @@ pub fn run(out: &mut Console, cfg: &Config, m: &shell::Machine, chosen: &'static
     load_wallpaper(&mut ui);
     ui.out.log("OSKIT_OS");
     let pc = ui.ptr.count();
+    if pc > 0 {
+        // Show the pointer straight away, so it is visible before the mouse is first moved.
+        let (px, py) = (ui.ptr.x, ui.ptr.y);
+        ui.s().pointer = Some((px, py));
+    }
     ui.out.log(&format!("OSKIT_POINTERS {pc} {}", ui.ptr.describe()));
     let cat = catalog(cfg);
     let (mut users, mut installed);
